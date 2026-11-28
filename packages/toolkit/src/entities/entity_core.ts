@@ -1,10 +1,16 @@
+import type { Draft } from '../draftTypes'
 import type {
   DraftableEntityState,
   EntityId,
+  EntityStateAdapter,
   IdSelector,
   RemoveManyFilter,
   Update,
 } from './models'
+import {
+  createSingleArgumentStateOperator,
+  createStateOperator,
+} from './state_adapter'
 import {
   ensureEntitiesArray,
   getCurrent,
@@ -63,22 +69,8 @@ export function createEntityCore<T, Id extends EntityId>(
     return changes
   }
 
-  function setOne(
-    entity: T,
-    state: R,
-    changes: EntityChangeRecord<Id> = createEmptyChangeRecord(),
-  ): EntityChangeRecord<Id> {
-    const key = selectIdValue(entity, selectId)
-    const existedBefore = key in state.entities
-    ;(state.entities as Record<Id, T>)[key] = entity
-
-    if (!existedBefore) {
-      changes.added.push(key)
-    } else if (!changes.added.includes(key) && !changes.updated.includes(key)) {
-      changes.updated.push(key)
-    }
-
-    return changes
+  function setOne(entity: T, state: R): EntityChangeRecord<Id> {
+    return setMany([entity], state)
   }
 
   function setMany(
@@ -113,28 +105,13 @@ export function createEntityCore<T, Id extends EntityId>(
     return changes
   }
 
+  // Reported as removing every old entity and adding every new one, so an ID
+  // that is kept appears in both `removed` and `added`.
   function setAll(
     newEntities: readonly T[] | Record<Id, T>,
     state: R,
   ): EntityChangeRecord<Id> {
-    const changes = createEmptyChangeRecord<Id>()
-    const currentIds = getCurrent(state.ids as Id[])
-
-    state.ids = []
-    state.entities = {} as Record<Id, T>
-
-    setMany(newEntities, state, changes)
-
-    if (currentIds.length > 0) {
-      const addedSet = new Set<string>(changes.added.map(String))
-      for (const id of currentIds) {
-        if (!addedSet.has(String(id))) {
-          changes.removed.push(id)
-        }
-      }
-    }
-
-    return changes
+    return setMany(newEntities, state, removeAll(state))
   }
 
   function selectMatchingIds(where: Partial<T>, state: R): Id[] {
@@ -304,5 +281,58 @@ export function createEntityCore<T, Id extends EntityId>(
     updateMany,
     upsertOne,
     upsertMany,
+  }
+}
+
+export function removeIdsFromState<T, Id extends EntityId>(
+  state: DraftableEntityState<T, Id>,
+  removed: readonly Id[],
+): void {
+  if (removed.length > 0 && state.ids.length > 0) {
+    // `entities` keys are strings, so compare ids as strings too
+    const removedIds = new Set<string>(removed.map(String))
+    state.ids = getCurrent(state.ids as Id[]).filter(
+      (id) => !removedIds.has(String(id)),
+    ) as Id[] | Draft<Id[]>
+  }
+}
+
+/**
+ * Builds an entity adapter where the shared core changes `state.entities`
+ * and `applyChanges` updates `state.ids` from the resulting change record.
+ */
+export function createCoreStateAdapter<T, Id extends EntityId>(
+  selectId: IdSelector<T, Id>,
+  applyChanges: (
+    state: DraftableEntityState<T, Id>,
+    changes: EntityChangeRecord<Id>,
+  ) => void,
+): EntityStateAdapter<T, Id> {
+  const core = createEntityCore<T, Id>(selectId)
+
+  function operator<Arg>(
+    operation: (
+      arg: Arg,
+      state: DraftableEntityState<T, Id>,
+    ) => EntityChangeRecord<Id>,
+  ) {
+    return createStateOperator<T, Id, Arg>((arg, state) =>
+      applyChanges(state, operation(arg, state)),
+    )
+  }
+
+  return {
+    addOne: operator(core.addOne),
+    addMany: operator(core.addMany),
+    setOne: operator(core.setOne),
+    setMany: operator(core.setMany),
+    setAll: operator(core.setAll),
+    removeOne: operator(core.removeOne),
+    removeMany: operator(core.removeMany),
+    removeAll: createSingleArgumentStateOperator<T, Id>(core.removeAll),
+    updateOne: operator(core.updateOne),
+    updateMany: operator(core.updateMany),
+    upsertOne: operator(core.upsertOne),
+    upsertMany: operator(core.upsertMany),
   }
 }

@@ -8,6 +8,7 @@ import type {
   Update,
 } from '@reduxjs/toolkit'
 import { createEntityAdapter, createNextState } from '@reduxjs/toolkit'
+import type { Draft } from '../../draftTypes'
 import { createEntityCore } from '../entity_core'
 import type { DraftableEntityState } from '../models'
 import { findInsertIndex, insert } from '../sorted_state_adapter'
@@ -23,21 +24,23 @@ import {
   splitAddedUpdatedEntities,
 } from '../utils'
 
-interface TestItem {
-  id: string
+interface TestItem<Id extends EntityId = string> {
+  id: Id
   sortKey: number
   tag: string
   revision: number
 }
 
 const selectTestId: IdSelector<TestItem, string> = (item) => item.id
-const sortByKeyThenId: Comparer<TestItem> = (a, b) =>
-  a.sortKey - b.sortKey || a.id.localeCompare(b.id)
+const sortByKeyThenId: Comparer<TestItem<EntityId>> = (a, b) =>
+  a.sortKey - b.sortKey || String(a.id).localeCompare(String(b.id))
+const sortByKeyOnly: Comparer<TestItem<EntityId>> = (a, b) =>
+  a.sortKey - b.sortKey
 
 /**
- * Reference implementation of the pre-#5525 unsorted adapter so the
- * property-based differential suite can compare random operation sequences
- * against the historical behavior.
+ * Copy of the unsorted adapter from before the shared core, so the
+ * differential test can compare random operation sequences against the
+ * previous behavior.
  */
 function createReferenceUnsortedAdapter<T, Id extends EntityId>(
   selectId: IdSelector<T, Id>,
@@ -47,7 +50,7 @@ function createReferenceUnsortedAdapter<T, Id extends EntityId>(
   function addOneMutably(entity: T, state: R): void {
     const key = selectIdValue(entity, selectId)
     if (key in state.entities) return
-    state.ids.push(key as any)
+    state.ids.push(key as Id & Draft<Id>)
     ;(state.entities as Record<Id, T>)[key] = entity
   }
 
@@ -63,7 +66,7 @@ function createReferenceUnsortedAdapter<T, Id extends EntityId>(
   function setOneMutably(entity: T, state: R): void {
     const key = selectIdValue(entity, selectId)
     if (!(key in state.entities)) {
-      state.ids.push(key as any)
+      state.ids.push(key as Id & Draft<Id>)
     }
     ;(state.entities as Record<Id, T>)[key] = entity
   }
@@ -114,7 +117,7 @@ function createReferenceUnsortedAdapter<T, Id extends EntityId>(
     if (removedIds.size > 0) {
       state.ids = getCurrent(state.ids as Id[]).filter(
         (id) => !removedIds.has(String(id)),
-      ) as any
+      ) as Id[] | Draft<Id[]>
     }
   }
 
@@ -217,7 +220,7 @@ function createReferenceUnsortedAdapter<T, Id extends EntityId>(
 }
 
 /**
- * Reference implementation of the pre-#5525 sorted adapter.
+ * Copy of the sorted adapter from before the shared core.
  */
 function createReferenceSortedAdapter<T, Id extends EntityId>(
   selectId: IdSelector<T, Id>,
@@ -425,7 +428,191 @@ function createPrng(seed: number) {
   }
 }
 
-describe('Entity Adapter Shared Core & Property-Based Differential Tests (#5525)', () => {
+type TestAdapter<Id extends EntityId> = EntityStateAdapter<TestItem<Id>, Id>
+type TestState<Id extends EntityId> = EntityState<TestItem<Id>, Id>
+type TestStep<Id extends EntityId> = (
+  adapter: TestAdapter<Id>,
+  state: DraftableEntityState<TestItem<Id>, Id>,
+) => DraftableEntityState<TestItem<Id>, Id>
+
+function runTestStep<Id extends EntityId>(
+  step: TestStep<Id>,
+  adapter: TestAdapter<Id>,
+  state: TestState<Id>,
+  useImmerDraft: boolean,
+): TestState<Id> {
+  if (useImmerDraft) {
+    return createNextState(state, (draft) => {
+      step(adapter, draft)
+    })
+  }
+  return step(adapter, state) as TestState<Id>
+}
+
+/**
+ * Runs 250 seeded sequences of 30 random operations against the current
+ * unsorted and sorted adapters and the copies of the previous ones, and
+ * checks that each pair ends up with equal state after every step.
+ */
+function runDifferentialTest<Id extends EntityId>(
+  idPool: readonly Id[],
+  comparer: Comparer<TestItem<Id>> = sortByKeyThenId,
+  tiesMayDiffer = false,
+) {
+  const tagPool = ['alpha', 'beta', 'gamma', 'delta']
+  const selectId: IdSelector<TestItem<Id>, Id> = (item) => item.id
+  const unsorted = createEntityAdapter({ selectId })
+  const adapterPairs: [TestAdapter<Id>, TestAdapter<Id>][] = [
+    [unsorted, createReferenceUnsortedAdapter(selectId)],
+    [
+      createEntityAdapter({ selectId, sortComparer: comparer }),
+      createReferenceSortedAdapter(selectId, comparer),
+    ],
+  ]
+
+  for (let seed = 1; seed <= 250; seed++) {
+    const rng = createPrng(seed * 7919)
+    let revision = 0
+
+    const pick = <V>(values: readonly V[]): V =>
+      values[rng.nextInt(values.length)]
+    const makeEntity = (): TestItem<Id> => ({
+      id: pick(idPool),
+      sortKey: rng.nextInt(15) - 5,
+      tag: pick(tagPool),
+      revision: ++revision,
+    })
+    const makeEntities = () =>
+      Array.from({ length: rng.nextInt(6) }, makeEntity)
+    const makeIds = () =>
+      Array.from({ length: rng.nextInt(5) }, () => pick(idPool))
+    const makeUpdate = (id: Id, newId: Id): Update<TestItem<Id>, Id> => ({
+      id,
+      changes: {
+        ...(newId !== id ? { id: newId } : {}),
+        sortKey: rng.nextInt(15) - 5,
+        tag: pick(tagPool),
+        revision: ++revision,
+      },
+    })
+
+    // Payloads are copied for every adapter call, because the previous sorted
+    // adapter mutated entity objects in place.
+    const makeStep = (operation: number): TestStep<Id> => {
+      switch (operation) {
+        case 0: {
+          const entity = makeEntity()
+          return (adapter, state) =>
+            adapter.addOne(state, structuredClone(entity))
+        }
+        case 1: {
+          const entities = makeEntities()
+          return (adapter, state) =>
+            adapter.addMany(state, structuredClone(entities))
+        }
+        case 2: {
+          const entity = makeEntity()
+          return (adapter, state) =>
+            adapter.setOne(state, structuredClone(entity))
+        }
+        case 3: {
+          const entities = makeEntities()
+          return (adapter, state) =>
+            adapter.setMany(state, structuredClone(entities))
+        }
+        case 4: {
+          const entities = makeEntities()
+          return (adapter, state) =>
+            adapter.setAll(state, structuredClone(entities))
+        }
+        case 5: {
+          const id = pick(idPool)
+          return (adapter, state) => adapter.removeOne(state, id)
+        }
+        case 6: {
+          const ids = makeIds()
+          return (adapter, state) => adapter.removeMany(state, ids)
+        }
+        case 7: {
+          const filter: RemoveManyFilter<TestItem<Id>> = {
+            where: rng.nextInt(4) === 0 ? {} : { tag: pick(tagPool) },
+          }
+          return (adapter, state) => adapter.removeMany(state, filter)
+        }
+        case 8:
+          return (adapter, state) => adapter.removeAll(state)
+        case 9: {
+          const id = pick(idPool)
+          const update = makeUpdate(
+            id,
+            rng.nextInt(4) === 0 ? pick(idPool) : id,
+          )
+          return (adapter, state) =>
+            adapter.updateOne(state, structuredClone(update))
+        }
+        case 10: {
+          const updates: Update<TestItem<Id>, Id>[] = []
+          // The previous sorted adapter got chained renames in one batch
+          // (a -> b, b -> c) wrong, so only rename IDs not used yet
+          const usedIds = new Set<Id>()
+          for (let i = rng.nextInt(4); i > 0; i--) {
+            const id = pick(idPool)
+            const rename = rng.nextInt(4) === 0 && !usedIds.has(id)
+            const newId = rename ? pick(idPool) : id
+            usedIds.add(id)
+            usedIds.add(newId)
+            updates.push(makeUpdate(id, newId))
+          }
+          return (adapter, state) =>
+            adapter.updateMany(state, structuredClone(updates))
+        }
+        case 11: {
+          const entity = makeEntity()
+          return (adapter, state) =>
+            adapter.upsertOne(state, structuredClone(entity))
+        }
+        default: {
+          const entities = makeEntities()
+          return (adapter, state) =>
+            adapter.upsertMany(state, structuredClone(entities))
+        }
+      }
+    }
+
+    let states = adapterPairs.map(() => [
+      unsorted.getInitialState(),
+      unsorted.getInitialState(),
+    ])
+
+    for (let step = 0; step < 30; step++) {
+      const operation = rng.nextInt(13)
+      const testStep = makeStep(operation)
+      const useImmerDraft = rng.nextInt(2) === 1
+      states = adapterPairs.map((adapters, pairIndex) => {
+        const [current, previous] = adapters.map((adapter, i) =>
+          runTestStep(testStep, adapter, states[pairIndex][i], useImmerDraft),
+        )
+        const message = `seed ${seed}, step ${step}, operation ${operation}`
+        if (!tiesMayDiffer || pairIndex === 0) {
+          expect(current, message).toEqual(previous)
+          return [current, previous]
+        }
+        // The previous sorted adapter moved entities passed to setOne/setMany
+        // after equal entities, while updates keep their position, so only
+        // the contents and the sort order are compared.
+        expect(current.entities, message).toEqual(previous.entities)
+        expect([...current.ids].sort(), message).toEqual(
+          [...previous.ids].sort(),
+        )
+        const sorted = current.ids.map((id) => current.entities[id]!)
+        expect(sorted, message).toEqual(sorted.slice().sort(comparer))
+        return [current, previous]
+      })
+    }
+  }
+}
+
+describe('entity adapter shared core', () => {
   it('returns accurate EntityChangeRecord ({ added, updated, removed, renamed }) across operations', () => {
     const core = createEntityCore<TestItem, string>(selectTestId)
     const state: EntityState<TestItem, string> = { ids: [], entities: {} }
@@ -509,216 +696,21 @@ describe('Entity Adapter Shared Core & Property-Based Differential Tests (#5525)
     expect(setAllChanges).toEqual({
       added: ['a'],
       updated: [],
-      removed: ['d', 'e'],
+      removed: ['a', 'd', 'e'],
       renamed: {},
     })
   })
 
-  it('matches the reference unsorted and sorted adapters across 250 random operation sequences', () => {
-    const idPool = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']
-    const tagPool = ['alpha', 'beta', 'gamma', 'delta']
+  it('matches the previous adapters on random operation sequences with string IDs', () => {
+    runDifferentialTest(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'])
+  })
 
-    const unsortedNew = createEntityAdapter({
-      selectId: selectTestId,
-    })
-    const unsortedRef = createReferenceUnsortedAdapter<TestItem, string>(
-      selectTestId,
-    )
+  it('matches the previous adapters on random operation sequences with numeric IDs', () => {
+    runDifferentialTest([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  })
 
-    const sortedNew = createEntityAdapter({
-      selectId: selectTestId,
-      sortComparer: sortByKeyThenId,
-    })
-    const sortedRef = createReferenceSortedAdapter<TestItem, string>(
-      selectTestId,
-      sortByKeyThenId,
-    )
-
-    for (let seed = 1; seed <= 250; seed++) {
-      const rng = createPrng(seed * 7919)
-      let rev = 0
-
-      const makeEntity = (forcedId?: string): TestItem => ({
-        id: forcedId ?? idPool[rng.nextInt(idPool.length)],
-        sortKey: rng.nextInt(15) - 5,
-        tag: tagPool[rng.nextInt(tagPool.length)],
-        revision: ++rev,
-      })
-
-      const makeEntitiesBatch = (): TestItem[] => {
-        const count = rng.nextInt(6)
-        const list: TestItem[] = []
-        for (let i = 0; i < count; i++) {
-          list.push(makeEntity())
-        }
-        return list
-      }
-
-      let uNewState: EntityState<TestItem, string> = { ids: [], entities: {} }
-      let uRefState: EntityState<TestItem, string> = { ids: [], entities: {} }
-      let sNewState: EntityState<TestItem, string> = { ids: [], entities: {} }
-      let sRefState: EntityState<TestItem, string> = { ids: [], entities: {} }
-
-      const applyStep = (
-        adapter: EntityStateAdapter<TestItem, string>,
-        current: EntityState<TestItem, string>,
-        opKind: number,
-        payload: any,
-        useImmerDraft: boolean,
-      ): EntityState<TestItem, string> => {
-        const run = (target: DraftableEntityState<TestItem, string>) => {
-          switch (opKind) {
-            case 0:
-              return adapter.addOne(target, payload)
-            case 1:
-              return adapter.addMany(target, payload)
-            case 2:
-              return adapter.setOne(target, payload)
-            case 3:
-              return adapter.setMany(target, payload)
-            case 4:
-              return adapter.setAll(target, payload)
-            case 5:
-              return adapter.removeOne(target, payload)
-            case 6:
-              return adapter.removeMany(target, payload)
-            case 7:
-              return adapter.removeMany(target, payload)
-            case 8:
-              return adapter.removeAll(target)
-            case 9:
-              return adapter.updateOne(target, payload)
-            case 10:
-              return adapter.updateMany(target, payload)
-            case 11:
-              return adapter.upsertOne(target, payload)
-            default:
-              return adapter.upsertMany(target, payload)
-          }
-        }
-
-        if (useImmerDraft) {
-          return createNextState(current, (draft) => {
-            run(draft)
-          })
-        }
-        return run(current)
-      }
-
-      for (let step = 0; step < 30; step++) {
-        const opKind = rng.nextInt(13)
-        const useImmerDraft = rng.nextInt(2) === 1
-        let payload: any
-
-        switch (opKind) {
-          case 0:
-          case 2:
-          case 11:
-            payload = makeEntity()
-            break
-          case 1:
-          case 3:
-          case 4:
-          case 12:
-            payload = makeEntitiesBatch()
-            break
-          case 5:
-            payload = idPool[rng.nextInt(idPool.length)]
-            break
-          case 6: {
-            const count = rng.nextInt(5)
-            const keys: string[] = []
-            for (let i = 0; i < count; i++) {
-              keys.push(idPool[rng.nextInt(idPool.length)])
-            }
-            payload = keys
-            break
-          }
-          case 7:
-            payload = {
-              where:
-                rng.nextInt(4) === 0
-                  ? {}
-                  : { tag: tagPool[rng.nextInt(tagPool.length)] },
-            }
-            break
-          case 8:
-            payload = undefined
-            break
-          case 9: {
-            const id = idPool[rng.nextInt(idPool.length)]
-            const rename = rng.nextInt(4) === 0
-            const newId = rename ? idPool[rng.nextInt(idPool.length)] : id
-            payload = {
-              id,
-              changes: {
-                ...(rename ? { id: newId } : {}),
-                sortKey: rng.nextInt(15) - 5,
-                tag: tagPool[rng.nextInt(tagPool.length)],
-                revision: ++rev,
-              },
-            } satisfies Update<TestItem, string>
-            break
-          }
-          case 10: {
-            const count = rng.nextInt(4)
-            const updates: Update<TestItem, string>[] = []
-            const usedNewIds = new Set<string>()
-            for (let i = 0; i < count; i++) {
-              const id = idPool[rng.nextInt(idPool.length)]
-              // Avoid chained a->b + b->c in the same batch where reference sorted adapter had an indexOf bug
-              const canRename = rng.nextInt(4) === 0 && !usedNewIds.has(id)
-              const newId = canRename ? idPool[rng.nextInt(idPool.length)] : id
-              usedNewIds.add(id)
-              usedNewIds.add(newId)
-              updates.push({
-                id,
-                changes: {
-                  ...(canRename ? { id: newId } : {}),
-                  sortKey: rng.nextInt(15) - 5,
-                  tag: tagPool[rng.nextInt(tagPool.length)],
-                  revision: ++rev,
-                },
-              })
-            }
-            payload = updates
-            break
-          }
-        }
-
-        uNewState = applyStep(
-          unsortedNew,
-          uNewState,
-          opKind,
-          payload,
-          useImmerDraft,
-        )
-        uRefState = applyStep(
-          unsortedRef,
-          uRefState,
-          opKind,
-          payload,
-          useImmerDraft,
-        )
-        expect(uNewState).toEqual(uRefState)
-
-        sNewState = applyStep(
-          sortedNew,
-          sNewState,
-          opKind,
-          payload,
-          useImmerDraft,
-        )
-        sRefState = applyStep(
-          sortedRef,
-          sRefState,
-          opKind,
-          payload,
-          useImmerDraft,
-        )
-        expect(sNewState).toEqual(sRefState)
-      }
-    }
+  it('matches the previous adapters when the comparer has ties', () => {
+    runDifferentialTest(['a', 'b', 'c', 'd', 'e', 'f'], sortByKeyOnly, true)
   })
 
   it('keeps findInsertIndex exported and consistent', () => {
