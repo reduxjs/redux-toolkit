@@ -1,138 +1,31 @@
 import type { Draft } from '../draftTypes'
-import type { EntityChangeRecord } from './entity_core'
-import { createEntityCore } from './entity_core'
-import type {
-  EntityStateAdapter,
-  IdSelector,
-  Update,
-  EntityId,
-  DraftableEntityState,
-  RemoveManyFilter,
-} from './models'
-import {
-  createStateOperator,
-  createSingleArgumentStateOperator,
-} from './state_adapter'
-import { getCurrent } from './utils'
+import { createCoreStateAdapter, removeIdsFromState } from './entity_core'
+import type { EntityStateAdapter, IdSelector, EntityId } from './models'
 
 export function createUnsortedStateAdapter<T, Id extends EntityId>(
   selectId: IdSelector<T, Id>,
 ): EntityStateAdapter<T, Id> {
-  type R = DraftableEntityState<T, Id>
+  return createCoreStateAdapter<T, Id>(
+    selectId,
+    (state, { added, removed, renamed }) => {
+      removeIdsFromState(state, removed)
 
-  const core = createEntityCore<T, Id>(selectId)
-
-  function applyUnsortedChanges(
-    state: R,
-    changes: EntityChangeRecord<Id>,
-  ): void {
-    const { added, removed, renamed } = changes
-
-    if (removed.length > 0 && state.ids.length > 0) {
-      const removedIds = new Set<string>(removed.map(String))
-      state.ids = getCurrent(state.ids as Id[]).filter(
-        (id) => !removedIds.has(String(id)),
-      ) as Id[] | Draft<Id[]>
-    }
-
-    if (added.length > 0) {
       for (const key of added) {
         state.ids.push(key as Id & Draft<Id>)
       }
-    }
 
-    if (Object.keys(renamed).length > 0) {
-      // Swap each renamed ID in place to keep the existing order. Renaming
-      // onto an ID that is already in use leaves only one entry for it.
-      const ids = new Set<Id>()
-      for (const id of state.ids as Id[]) {
-        const newId = renamed[id] ?? id
-        if (newId in state.entities) {
-          ids.add(newId)
+      if (Object.keys(renamed).length > 0) {
+        // Swap each renamed ID in place to keep the existing order. Renaming
+        // onto an ID that is already in use leaves only one entry for it.
+        const ids = new Set<Id>()
+        for (const id of state.ids as Id[]) {
+          const newId = renamed[id] ?? id
+          if (newId in state.entities) {
+            ids.add(newId)
+          }
         }
+        state.ids = Array.from(ids)
       }
-      state.ids = Array.from(ids)
-    }
-  }
-
-  function addOneMutably(entity: T, state: R): void {
-    applyUnsortedChanges(state, core.addOne(entity, state))
-  }
-
-  function addManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    applyUnsortedChanges(state, core.addMany(newEntities, state))
-  }
-
-  function setOneMutably(entity: T, state: R): void {
-    applyUnsortedChanges(state, core.setOne(entity, state))
-  }
-
-  function setManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    applyUnsortedChanges(state, core.setMany(newEntities, state))
-  }
-
-  function setAllMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    applyUnsortedChanges(state, core.setAll(newEntities, state))
-  }
-
-  function removeOneMutably(key: Id, state: R): void {
-    applyUnsortedChanges(state, core.removeOne(key, state))
-  }
-
-  function removeManyMutably(
-    keysOrFilter: readonly Id[] | RemoveManyFilter<T>,
-    state: R,
-  ): void {
-    applyUnsortedChanges(state, core.removeMany(keysOrFilter, state))
-  }
-
-  function removeAllMutably(state: R): void {
-    core.removeAll(state)
-  }
-
-  function updateOneMutably(update: Update<T, Id>, state: R): void {
-    applyUnsortedChanges(state, core.updateOne(update, state))
-  }
-
-  function updateManyMutably(
-    updates: ReadonlyArray<Update<T, Id>>,
-    state: R,
-  ): void {
-    applyUnsortedChanges(state, core.updateMany(updates, state))
-  }
-
-  function upsertOneMutably(entity: T, state: R): void {
-    applyUnsortedChanges(state, core.upsertOne(entity, state))
-  }
-
-  function upsertManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    applyUnsortedChanges(state, core.upsertMany(newEntities, state))
-  }
-
-  return {
-    removeAll: createSingleArgumentStateOperator(removeAllMutably),
-    addOne: createStateOperator(addOneMutably),
-    addMany: createStateOperator(addManyMutably),
-    setOne: createStateOperator(setOneMutably),
-    setMany: createStateOperator(setManyMutably),
-    setAll: createStateOperator(setAllMutably),
-    updateOne: createStateOperator(updateOneMutably),
-    updateMany: createStateOperator(updateManyMutably),
-    upsertOne: createStateOperator(upsertOneMutably),
-    upsertMany: createStateOperator(upsertManyMutably),
-    removeOne: createStateOperator(removeOneMutably),
-    removeMany: createStateOperator(removeManyMutably),
-  }
+    },
+  )
 }
