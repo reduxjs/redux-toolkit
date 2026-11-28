@@ -490,7 +490,7 @@ function runDifferentialTest<Id extends EntityId>(
       id,
       changes: {
         ...(newId !== id ? { id: newId } : {}),
-        sortKey: rng.nextInt(15) - 5,
+        ...(rng.nextInt(3) !== 0 ? { sortKey: rng.nextInt(15) - 5 } : {}),
         tag: pick(tagPool),
         revision: ++revision,
       },
@@ -552,16 +552,23 @@ function runDifferentialTest<Id extends EntityId>(
         }
         case 10: {
           const updates: Update<TestItem<Id>, Id>[] = []
-          // The previous sorted adapter got chained renames in one batch
-          // (a -> b, b -> c) wrong, so only rename IDs not used yet
+          // The previous adapters applied renames one at a time, so chained
+          // renames in one batch (a -> b, b -> c) depended on update order.
+          // Keep renamed IDs out of the rest of the batch.
           const usedIds = new Set<Id>()
+          const renamedIds = new Set<Id>()
           for (let i = rng.nextInt(4); i > 0; i--) {
             const id = pick(idPool)
-            const rename = rng.nextInt(4) === 0 && !usedIds.has(id)
-            const newId = rename ? pick(idPool) : id
+            const newId = rng.nextInt(4) === 0 ? pick(idPool) : id
+            if (renamedIds.has(id)) continue
+            if (newId !== id && !usedIds.has(id) && !usedIds.has(newId)) {
+              renamedIds.add(id).add(newId)
+              usedIds.add(newId)
+              updates.push(makeUpdate(id, newId))
+            } else {
+              updates.push(makeUpdate(id, id))
+            }
             usedIds.add(id)
-            usedIds.add(newId)
-            updates.push(makeUpdate(id, newId))
           }
           return (adapter, state) =>
             adapter.updateMany(state, structuredClone(updates))
