@@ -670,6 +670,9 @@ describe('entity adapter shared core', () => {
       removed: [],
       renamed: { b: 'd' },
     })
+    expect(state.entities.a?.tag).toBe('x2')
+    expect(state.entities.b).toBeUndefined()
+    expect(state.entities.d).toMatchObject({ id: 'd', sortKey: 3 })
     state.ids = ['a', 'd', 'c']
 
     const upsertChanges = core.upsertMany(

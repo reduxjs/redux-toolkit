@@ -163,10 +163,7 @@ export function createEntityCore<T, Id extends EntityId>(
 
   function removeAll(state: R): EntityChangeRecord<Id> {
     const changes = createEmptyChangeRecord<Id>()
-    const currentIds = getCurrent(state.ids as Id[])
-    if (currentIds.length > 0) {
-      changes.removed.push(...currentIds)
-    }
+    changes.removed = getCurrent(state.ids as Id[]).slice()
 
     Object.assign(state, {
       ids: [],
