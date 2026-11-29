@@ -1,3 +1,4 @@
+import { noop } from '@internal/listenerMiddleware/utils'
 import { server } from '@internal/query/tests/mocks/server'
 import type { InfiniteQueryActionCreatorResult } from '@reduxjs/toolkit/query/react'
 import {
@@ -2260,6 +2261,39 @@ describe('infinite query page fetching and refetching', () => {
     expect(getPages()).toEqual([{ page: 10, hit: 0 }])
     expect(getPageParams()).toEqual([10])
 
+    first.unsubscribe()
+  })
+
+  test('an error thrown by getNextPageParam on a page fetch is logged and rejects unwrap()', async () => {
+    const { api, store, requestedParams, getNextPageParam } = makeInfiniteApi()
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(noop)
+
+    const first = store.dispatch(api.endpoints.pages.initiate('x'))
+    await first
+    getNextPageParam.mockImplementationOnce(() => {
+      throw new Error('getNextPageParam failed')
+    })
+
+    const promise = store.dispatch(
+      api.endpoints.pages.initiate('x', { direction: 'forward' }),
+    )
+    const result = await promise
+
+    expect(requestedParams).toEqual([0])
+    expect(result).toMatchObject({
+      isError: true,
+      error: { name: 'Error', message: 'getNextPageParam failed' },
+    })
+    await expect(promise.unwrap()).rejects.toMatchObject({
+      message: 'getNextPageParam failed',
+    })
+    expect(consoleErrorSpy).toHaveBeenCalledTimes(1)
+    expect(consoleErrorSpy.mock.calls[0]).toMatchObject([
+      `An error was thrown while checking whether to start a request for the endpoint "pages".`,
+      { message: 'getNextPageParam failed' },
+    ])
+
+    consoleErrorSpy.mockRestore()
     first.unsubscribe()
   })
 })

@@ -61,6 +61,7 @@ import {
   findRunningRequest,
   finishRequest,
 } from './buildMiddleware/runtime'
+import { isRejected } from './rtkImports'
 
 export type BuildInitiateApiEndpointQuery<
   Definition extends QueryDefinition<any, any, any, any, any>,
@@ -599,6 +600,21 @@ You must add the middleware for RTK-Query to function correctly!`,
           }
         }
 
+        const selectSkipped = (action: UnknownAction) => {
+          if (!isRejected(action) || action.meta.condition) return stateAfter
+          if (process.env.NODE_ENV !== 'production') {
+            console.error(
+              `An error was thrown while checking whether to start a request for the endpoint "${endpointName}".`,
+              action.error,
+            )
+          }
+          return {
+            ...stateAfter,
+            ...getRequestStatusFlags(QueryStatus.rejected),
+            error: action.error,
+          }
+        }
+
         const statePromise: AnyActionCreatorResult = Object.assign(
           (forceQueryFn
             ? // a query has been forced (upsertQueryData)
@@ -612,8 +628,8 @@ You must add the middleware for RTK-Query to function correctly!`,
                 )
               : skippedSynchronously
                 ? // a query has been skipped due to a condition and we do not have any currently running query
-                  // -> we want to resolve it immediately with the current data
-                  Promise.resolve(stateAfter)
+                  // -> we want to resolve it with the current data, or the error the condition threw
+                  thunkResult.then(selectSkipped)
                 : // no middleware for this store
                   thunkResult.then(selectFromState)) as SafePromise<any>,
           {
