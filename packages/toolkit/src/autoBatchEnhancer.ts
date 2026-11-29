@@ -74,7 +74,8 @@ export const autoBatchEnhancer =
     let shouldNotifyAtEndOfTick = false
     let notificationQueued = false
 
-    const listeners = new Set<() => void>()
+    const listeners = new Map<() => void, () => void>()
+    let listenerSnapshot: Array<() => void> | undefined
 
     const queueCallback =
       options.type === 'tick'
@@ -98,7 +99,9 @@ export const autoBatchEnhancer =
       notificationQueued = false
       if (shouldNotifyAtEndOfTick) {
         shouldNotifyAtEndOfTick = false
-        listeners.forEach((l) => l())
+        // Changes made by a listener take effect on the next notification.
+        listenerSnapshot ??= Array.from(listeners.values())
+        listenerSnapshot.forEach((listener) => listener())
       }
     }
 
@@ -112,10 +115,12 @@ export const autoBatchEnhancer =
         // update becomes controlled by this enhancer.
         const wrappedListener: typeof listener = () => notifying && listener()
         const unsubscribe = store.subscribe(wrappedListener)
-        listeners.add(listener)
+        listeners.set(wrappedListener, listener)
+        listenerSnapshot = undefined
         return () => {
           unsubscribe()
-          listeners.delete(listener)
+          listeners.delete(wrappedListener)
+          listenerSnapshot = undefined
         }
       },
       // Override the base `store.dispatch` method so that we can check actions

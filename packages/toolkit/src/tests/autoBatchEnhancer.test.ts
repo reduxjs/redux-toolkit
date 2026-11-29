@@ -161,6 +161,42 @@ describe.each(cases)(
       expect(subscriptionNotifications).toBe(4)
     })
 
+    test('Keeps separate subscriptions for the same listener', () => {
+      const listener = vitest.fn()
+      const unsubscribe = store.subscribe(listener)
+      store.subscribe(listener)
+
+      store.dispatch(incrementBatched())
+      vitest.runAllTimers()
+      expect(listener).toHaveBeenCalledTimes(2)
+
+      unsubscribe()
+      unsubscribe()
+      store.dispatch(incrementBatched())
+      vitest.runAllTimers()
+      expect(listener).toHaveBeenCalledTimes(3)
+    })
+
+    test('Uses the listeners present at the start of a batched notification', () => {
+      const calls: string[] = []
+      let unsubscribeSecond: () => void
+      const unsubscribeFirst = store.subscribe(() => {
+        calls.push('first')
+        unsubscribeFirst()
+        unsubscribeSecond()
+        store.subscribe(() => calls.push('new'))
+      })
+      unsubscribeSecond = store.subscribe(() => calls.push('second'))
+
+      store.dispatch(incrementBatched())
+      vitest.runAllTimers()
+      expect(calls).toEqual(['first', 'second'])
+
+      store.dispatch(incrementBatched())
+      vitest.runAllTimers()
+      expect(calls).toEqual(['first', 'second', 'new'])
+    })
+
     test('Only notifies once if several batched actions are dispatched in a row', () => {
       store.dispatch(incrementBatched())
       expect(subscriptionNotifications).toBe(0)
