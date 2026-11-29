@@ -167,12 +167,14 @@ describe.each(cases)(
       store.subscribe(listener)
 
       store.dispatch(incrementBatched())
+      expect(listener).not.toHaveBeenCalled()
       vitest.runAllTimers()
       expect(listener).toHaveBeenCalledTimes(2)
 
       unsubscribe()
       unsubscribe()
       store.dispatch(incrementBatched())
+      expect(listener).toHaveBeenCalledTimes(2)
       vitest.runAllTimers()
       expect(listener).toHaveBeenCalledTimes(3)
     })
