@@ -21,9 +21,10 @@ export type OperationDefinition = {
 
   /**
    * The OpenAPI {@linkcode OpenAPIV3.PathItemObject | PathItemObject}
-   * associated with the operation.
+   * associated with the operation. The `query` method is declared
+   * separately because `openapi-types` does not model it yet.
    */
-  pathItem: OpenAPIV3.PathItemObject;
+  pathItem: OpenAPIV3.PathItemObject & { query?: OpenAPIV3.OperationObject };
 
   /**
    * The OpenAPI {@linkcode OpenAPIV3.OperationObject | OperationObject}
@@ -89,10 +90,14 @@ type AtLeastOneKey<T> = {
  * {@linkcode OpenAPIV3.PathItemObject | PathItemObject} when collecting
  * operations.
  *
+ * Includes `query`, the safe and idempotent method that
+ * {@link https://www.rfc-editor.org/rfc/rfc10008.html | RFC 10008} adds for
+ * requests that carry a body.
+ *
  * @since 1.0.0
  * @public
  */
-export const operationKeys = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'] as const;
+export const operationKeys = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace', 'query'] as const;
 
 /**
  * The fully resolved options for generating a single output file.
