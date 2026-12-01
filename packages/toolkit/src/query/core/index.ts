@@ -9,6 +9,7 @@ export type {
   CombinedState,
   InfiniteData,
   InfiniteQueryConfigOptions,
+  InfiniteQueryRefetchBehavior,
   InfiniteQuerySubState,
   MutationKeys,
   PollingInterval,
