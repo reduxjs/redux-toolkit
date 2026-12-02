@@ -1195,12 +1195,15 @@ describe('Infinite queries', () => {
 
   test('transformErrorResponse receives the same `{queryArg, pageParam}` arg as transformResponse', async () => {
     server.use(
-      http.get('https://example.com/failingItems', ({ request }) => {
-        const page = new URL(request.url).searchParams.get('page')
-        return page === '0'
-          ? HttpResponse.json([{ id: '0', name: 'Pokemon 0' }])
-          : HttpResponse.json({ message: 'nope' }, { status: 500 })
-      }),
+      http.get<any, any, Pokemon[] | { message: string }>(
+        'https://example.com/failingItems',
+        ({ request }) => {
+          const page = new URL(request.url).searchParams.get('page')
+          return page === '0'
+            ? HttpResponse.json([{ id: '0', name: 'Pokemon 0' }])
+            : HttpResponse.json({ message: 'nope' }, { status: 500 })
+        },
+      ),
     )
 
     const errorApi = createApi({
