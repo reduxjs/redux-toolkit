@@ -1193,6 +1193,67 @@ describe('Infinite queries', () => {
     ])
   })
 
+  test('transformErrorResponse receives the same `{queryArg, pageParam}` arg as transformResponse', async () => {
+    server.use(
+      http.get<any, any, Pokemon[] | { message: string }>(
+        'https://example.com/failingItems',
+        ({ request }) => {
+          const page = new URL(request.url).searchParams.get('page')
+          return page === '0'
+            ? HttpResponse.json([{ id: '0', name: 'Pokemon 0' }])
+            : HttpResponse.json({ message: 'nope' }, { status: 500 })
+        },
+      ),
+    )
+
+    const errorApi = createApi({
+      baseQuery: fetchBaseQuery({ baseUrl: 'https://pokeapi.co/api/v2/' }),
+      endpoints: (build) => ({
+        getFailingPages: build.infiniteQuery<Pokemon[], string, number>({
+          infiniteQueryOptions: {
+            initialPageParam: 0,
+            getNextPageParam: (lastPage, allPages, lastPageParam) =>
+              lastPageParam + 1,
+          },
+          query({ pageParam }) {
+            return `https://example.com/failingItems?page=${pageParam}`
+          },
+          transformErrorResponse(baseQueryReturnValue, meta, arg) {
+            return {
+              status: baseQueryReturnValue.status,
+              queryArg: arg.queryArg,
+              pageParam: arg.pageParam,
+            }
+          },
+        }),
+      }),
+    })
+
+    const storeRef = setupApiStore(
+      errorApi,
+      { ...actionsReducer },
+      {
+        withoutTestLifecycles: true,
+      },
+    )
+
+    await storeRef.store.dispatch(
+      errorApi.endpoints.getFailingPages.initiate('fire'),
+    )
+
+    const nextPage = await storeRef.store.dispatch(
+      errorApi.endpoints.getFailingPages.initiate('fire', {
+        direction: 'forward',
+      }),
+    )
+
+    expect(nextPage.error).toEqual({
+      status: 500,
+      queryArg: 'fire',
+      pageParam: 1,
+    })
+  })
+
   describe('refetchCachedPages option', () => {
     test('refetches all pages by default (refetchCachedPages: true)', async () => {
       let hitCounter = 0
