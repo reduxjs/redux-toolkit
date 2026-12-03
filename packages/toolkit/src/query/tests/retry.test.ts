@@ -495,6 +495,38 @@ describe('configuration', () => {
     expect(baseBaseQuery).toHaveBeenCalledTimes(1)
   })
 
+  test.each([
+    [2, 3],
+    [1, 2],
+    [0, 1],
+  ])(
+    'base maxRetries of %i caps an endpoint retryCondition',
+    async (maxRetries, expectedCalls) => {
+      const baseBaseQuery = vi.fn<BaseQueryFn>()
+      baseBaseQuery.mockResolvedValue({ error: 'rejected' })
+
+      const baseQuery = retry(baseBaseQuery, { maxRetries })
+      const api = createApi({
+        baseQuery,
+        endpoints: (build) => ({
+          q1: build.query({
+            query: () => {},
+            extraOptions: { retryCondition: () => true },
+          }),
+        }),
+      })
+
+      const storeRef = setupApiStore(api, undefined, {
+        withoutTestLifecycles: true,
+      })
+      storeRef.store.dispatch(api.endpoints.q1.initiate({}))
+
+      await loopTimers()
+
+      expect(baseBaseQuery).toHaveBeenCalledTimes(expectedCalls)
+    },
+  )
+
   test('endpoint options set to undefined do not replace retry() options', async () => {
     const baseBaseQuery = vi.fn<BaseQueryFn>()
     baseBaseQuery.mockResolvedValue({ error: 'rejected' })

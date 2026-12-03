@@ -141,12 +141,25 @@ const retryWithBackoff: BaseQueryEnhancer<
           baseRetryCondition(error, args, extraArgs)
       : undefined
 
+  // Mirror of the above: when `retry()` was given `maxRetries` and an
+  // endpoint sets a `retryCondition`, the base limit still caps the retries
+  // and the endpoint's condition still decides which errors are retried.
+  // Without this, an always-true endpoint condition retries forever.
+  const endpointRetryCondition = endpointOptions.retryCondition
+  const baseMaxRetriesCondition: RetryConditionFunction | undefined =
+    baseOptions.maxRetries !== undefined && endpointRetryCondition
+      ? (error, args, extraArgs) =>
+          defaultRetryCondition(error, args, extraArgs) &&
+          endpointRetryCondition(error, args, extraArgs)
+      : undefined
+
   const options = {
     maxRetries,
     backoff: endpointOptions.backoff ?? baseOptions.backoff ?? defaultBackoff,
     retryCondition:
-      endpointOptions.retryCondition ??
       endpointMaxRetriesCondition ??
+      baseMaxRetriesCondition ??
+      endpointRetryCondition ??
       baseRetryCondition ??
       defaultRetryCondition,
   }
