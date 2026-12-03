@@ -93,13 +93,13 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
     newEntities: readonly T[] | Record<Id, T>,
     state: R,
   ): void {
-    const deduplicatedEntities = new Map<Id, T>()
+    const deduplicatedEntities = new Map<string, T>()
     newEntities = ensureEntitiesArray(newEntities)
     if (newEntities.length !== 0) {
       for (const item of newEntities) {
         const entityId = selectId(item)
         // For multiple items with the same ID, we should keep the last one.
-        deduplicatedEntities.set(entityId, item)
+        deduplicatedEntities.set(String(entityId), item)
         delete (state.entities as Record<Id, T>)[entityId]
       }
       newEntities = Array.from(deduplicatedEntities.values())

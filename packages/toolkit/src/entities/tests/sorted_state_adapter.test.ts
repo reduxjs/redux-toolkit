@@ -1047,6 +1047,26 @@ describe('Sorted State Adapter', () => {
     expect(adapter.setMany(withOne, items).ids).toEqual([9, 3, 1, 2])
   })
 
+  it('treats 1 and "1" as one id in setAll and setMany, last item wins', () => {
+    const adapter = createEntityAdapter<{ id: number | string; order: number }>(
+      {
+        sortComparer: (a, b) => a.order - b.order,
+      },
+    )
+    const items = [
+      { id: 1, order: 1 },
+      { id: '1', order: 2 },
+    ]
+
+    const afterSetAll = adapter.setAll(adapter.getInitialState(), items)
+    expect(afterSetAll.ids).toHaveLength(1)
+    expect(afterSetAll.entities[1]).toBe(items[1])
+
+    const afterSetMany = adapter.setMany(adapter.getInitialState(), items)
+    expect(afterSetMany.ids).toHaveLength(1)
+    expect(afterSetMany.entities[1]).toBe(items[1])
+  })
+
   describe('can be used mutably when wrapped in createNextState', () => {
     test('removeAll', () => {
       const withTwo = adapter.addMany(state, [TheGreatGatsby, AnimalFarm])
