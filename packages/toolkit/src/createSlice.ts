@@ -222,6 +222,8 @@ export interface CreateSliceOptions<
    * A callback that receives a *builder* object to define
    * case reducers via calls to `builder.addCase(actionCreatorOrType, reducer)`.
    *
+   * Lets the slice respond to action types other than the ones it generates.
+   * Same as `extraReducers`, which it will replace in RTK 3.0.
    *
    * @example
    * ```ts
@@ -243,7 +245,7 @@ export interface CreateSliceOptions<
    *   name: 'counter',
    *   initialState: 0,
    *   reducers: {},
-   *   extraReducers: (builder) => {
+   *   respondTo: (builder) => {
    *     builder
    *       .addCase(incrementBy, (state, action) => {
    *         // action is inferred correctly here if using TS
@@ -261,6 +263,15 @@ export interface CreateSliceOptions<
    *   },
    * });
    * ```
+   */
+  respondTo?: (builder: ActionReducerMapBuilder<State>) => void
+
+  /**
+   * A callback that receives a *builder* object to define
+   * case reducers via calls to `builder.addCase(actionCreatorOrType, reducer)`.
+   *
+   * @deprecated Use `respondTo` instead. It takes the same builder callback.
+   * `extraReducers` will be removed in RTK 3.0.
    */
   extraReducers?: (builder: ActionReducerMapBuilder<State>) => void
 
@@ -678,15 +689,24 @@ export function buildCreateSlice({ creators }: BuildCreateSliceConfig = {}) {
             "The object notation for `createSlice.extraReducers` has been removed. Please use the 'builder callback' notation instead: https://redux-toolkit.js.org/api/createSlice",
           )
         }
+        if (
+          options.respondTo !== undefined &&
+          options.extraReducers !== undefined
+        ) {
+          throw new Error(
+            '`createSlice` received both `respondTo` and `extraReducers`. `extraReducers` is a deprecated alias for `respondTo`, so pass only `respondTo`.',
+          )
+        }
       }
+      const respondTo = options.respondTo ?? options.extraReducers
       const [
         extraReducers = {},
         actionMatchers = [],
         defaultCaseReducer = undefined,
       ] =
-        typeof options.extraReducers === 'function'
-          ? executeReducerBuilderCallback(options.extraReducers)
-          : [options.extraReducers]
+        typeof respondTo === 'function'
+          ? executeReducerBuilderCallback(respondTo)
+          : [respondTo]
 
       const finalCaseReducers = {
         ...extraReducers,
