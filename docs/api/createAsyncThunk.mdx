@@ -515,26 +515,26 @@ const readStream = createAsyncThunk(
 #### Listening for Abort Events
 
 You can also call `signal.addEventListener('abort', callback)` to have logic inside the thunk be notified when `promise.abort()` was called.
-This can for example be used in conjunction with an axios `CancelToken`:
+This is useful for cancelling work that does not accept an `AbortSignal` directly, such as a timer:
 
 ```ts no-transpile
 import { createAsyncThunk } from '@reduxjs/toolkit'
-import axios from 'axios'
 
-const fetchUserById = createAsyncThunk(
-  'users/fetchById',
-  async (userId: string, { signal }) => {
-    const source = axios.CancelToken.source()
-    signal.addEventListener('abort', () => {
-      source.cancel()
+const incrementAfterDelay = createAsyncThunk(
+  'counter/incrementAfterDelay',
+  (amount: number, { signal }) => {
+    return new Promise<number>((resolve, reject) => {
+      const timeoutId = setTimeout(() => resolve(amount), 1000)
+      signal.addEventListener('abort', () => {
+        clearTimeout(timeoutId)
+        reject(signal.reason)
+      })
     })
-    const response = await axios.get(`https://reqres.in/api/users/${userId}`, {
-      cancelToken: source.token,
-    })
-    return response.data
   },
 )
 ```
+
+APIs that accept an `AbortSignal`, such as `fetch`, do not need a listener. Pass `signal` to them directly, as shown in the `fetch` example above.
 
 ### Checking if a Promise Rejection was from an Error or Cancellation
 
