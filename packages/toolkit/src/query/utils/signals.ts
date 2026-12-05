@@ -1,8 +1,11 @@
+import { THIRTY_TWO_BIT_MAX_INT } from '../core/buildMiddleware/cacheCollection'
 import { noop } from './noop'
 
 // AbortSignal.timeout() is currently baseline 2024
 export const timeoutSignal = (milliseconds: number) => {
   const abortController = new AbortController()
+  // Timers longer than 2^31-1 ms overflow and fire after 1ms
+  const delay = Math.min(milliseconds, THIRTY_TWO_BIT_MAX_INT)
   const timeoutId = setTimeout(() => {
     const message = 'signal timed out'
     const name = 'TimeoutError'
@@ -12,7 +15,7 @@ export const timeoutSignal = (milliseconds: number) => {
         ? new DOMException(message, name)
         : Object.assign(new Error(message), { name }),
     )
-  }, milliseconds)
+  }, delay)
   return {
     signal: abortController.signal,
     clear: () => clearTimeout(timeoutId),
