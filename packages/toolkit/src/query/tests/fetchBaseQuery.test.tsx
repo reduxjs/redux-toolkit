@@ -526,6 +526,29 @@ describe('fetchBaseQuery', () => {
       expect(request.headers['content-type']).toBe('application/vnd.api+json')
     })
 
+    it('stringifies the body for a custom jsonContentType that isJsonContentType does not match', async () => {
+      const baseQuery = fetchBaseQuery({
+        baseUrl,
+        jsonContentType: 'application/merge-patch+json',
+      })
+
+      let request: any
+      ;({ data: request } = await baseQuery(
+        {
+          url: '/echo',
+          body: { a: 1 },
+          method: 'POST',
+        },
+        commonBaseQueryApi,
+        {},
+      ))
+
+      expect(request.headers['content-type']).toBe(
+        'application/merge-patch+json',
+      )
+      expect(request.body).toEqual({ a: 1 })
+    })
+
     it('supports a custom jsonReplacer', async () => {
       const body = {
         items: new Set(['A', 'B', 'C']),
