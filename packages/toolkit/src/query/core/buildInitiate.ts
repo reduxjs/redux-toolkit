@@ -61,6 +61,7 @@ import {
   attachRequestPromise,
   findRunningRequest,
   finishRequest,
+  getKeyRequest,
 } from './buildMiddleware/runtime'
 
 export type BuildInitiateApiEndpointQuery<
@@ -366,8 +367,18 @@ export function buildInitiate({
   context: ApiContext<EndpointDefinitions>
   getRuntime: (dispatch: Dispatch) => StoreRuntime | undefined
 }) {
-  const getRunningQuery = (dispatch: Dispatch, queryCacheKey: string) =>
-    getRuntime(dispatch)?.queries.get(queryCacheKey)?.request?.promise
+  const getRunningQuery = (
+    dispatch: Dispatch,
+    getState: () => unknown,
+    queryCacheKey: string,
+  ) => {
+    const runtime = getRuntime(dispatch)
+    if (!runtime) return undefined
+    const entry = (
+      getState() as ApiRootState<EndpointDefinitions, string, string>
+    )[api.reducerPath]?.queries[queryCacheKey]
+    return getKeyRequest(runtime, queryCacheKey, entry)?.promise
+  }
   const getRunningMutations = (dispatch: Dispatch) =>
     getRuntime(dispatch)?.runningMutations
   const checkedStores = new WeakSet<Dispatch>()
@@ -389,14 +400,14 @@ export function buildInitiate({
   }
 
   function getRunningQueryThunk(endpointName: string, queryArgs: any) {
-    return (dispatch: Dispatch) => {
+    return (dispatch: Dispatch, getState: () => unknown) => {
       const endpointDefinition = getEndpointDefinition(context, endpointName)
       const queryCacheKey = serializeQueryArgs({
         queryArgs,
         endpointDefinition,
         endpointName,
       })
-      return getRunningQuery(dispatch, queryCacheKey) as
+      return getRunningQuery(dispatch, getState, queryCacheKey) as
         | QueryActionCreatorResult<never>
         | InfiniteQueryActionCreatorResult<never>
         | undefined
@@ -443,10 +454,11 @@ export function buildInitiate({
   }
 
   function getRunningQueriesThunk() {
-    return (dispatch: Dispatch) => {
+    return (dispatch: Dispatch, getState: () => unknown) => {
       const running: RunningQuery[] = []
-      for (const record of getRuntime(dispatch)?.queries.values() ?? []) {
-        if (record.request?.promise) running.push(record.request.promise)
+      for (const key of getRuntime(dispatch)?.queries.keys() ?? []) {
+        const promise = getRunningQuery(dispatch, getState, key)
+        if (promise) running.push(promise)
       }
       return running
     }

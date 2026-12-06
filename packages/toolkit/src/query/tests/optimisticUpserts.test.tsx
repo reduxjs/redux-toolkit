@@ -634,6 +634,30 @@ describe('upsertQueryData failures', () => {
     errorSpy.mockRestore()
   })
 
+  test('responseSchema runs on the resolved value of a promise', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { store } = schemaStoreRef
+    const select = schemaApi.endpoints.getThing.select(2)
+
+    await store.dispatch(schemaApi.endpoints.getThing.initiate(2))
+
+    await store.dispatch(
+      schemaApi.util.upsertQueryData(
+        'getThing',
+        2,
+        // @ts-expect-error invalid value
+        Promise.resolve({ id: 'not a number' }),
+      ),
+    )
+
+    expect(errorSpy).toHaveBeenCalled()
+    const entry = select(store.getState())
+    expect(entry.status).toBe('fulfilled')
+    expect(entry.data).toEqual({ id: 2 })
+
+    errorSpy.mockRestore()
+  })
+
   test('a caught schema failure on upsert keeps the entry tags', async () => {
     const caughtApi = createApi({
       baseQuery: fakeBaseQuery(),
@@ -753,6 +777,12 @@ describe('upsertQueryData with a promise', () => {
     const running = getRunning(1)
     expect(running).toBeDefined()
     expect(running?.requestId).toBe(upsert.requestId)
+    expect(
+      store.dispatch(promiseApi.endpoints.getThing.getRunningQuery(1)),
+    ).toBe(running)
+    expect(store.dispatch(promiseApi.util.getRunningQueriesThunk())).toEqual([
+      running,
+    ])
 
     value.resolve({ id: 1, label: 'upserted' })
     const result = await upsert
@@ -828,6 +858,27 @@ describe('upsertQueryData with a promise', () => {
     expect(entry.error).toBeUndefined()
   })
 
+  test('removing the entry settles a pending promise upsert', async () => {
+    const { store } = promiseStoreRef
+    const value = deferred<Thing>()
+
+    const upsert = store.dispatch(
+      promiseApi.util.upsertQueryData('getThing', 1, value.promise),
+    )
+    store.dispatch(promiseApi.util.removeQueryData('getThing', 1))
+
+    const result = await upsert
+    expect(result.isError).toBe(true)
+    expect(result.error).toEqual({ name: 'AbortError', message: 'removed' })
+    expect(getRunning(1)).toBeUndefined()
+
+    value.resolve({ id: 1, label: 'late' })
+    await delay(1)
+    expect(
+      promiseApi.endpoints.getThing.select(1)(store.getState()).status,
+    ).toBe('uninitialized')
+  })
+
   test('a promise over a fulfilled entry keeps the old data until it resolves', async () => {
     const { store } = promiseStoreRef
     const select = promiseApi.endpoints.getThing.select(1)
@@ -845,7 +896,12 @@ describe('upsertQueryData with a promise', () => {
       id: 1,
       label: 'from server',
     })
-    expect(getRunning(1)?.requestId).toBe(upsert.requestId)
+    // the upsert does not own the entry's request state
+    expect(getRunning(1)).toBeUndefined()
+    expect(
+      store.dispatch(promiseApi.endpoints.getThing.getRunningQuery(1)),
+    ).toBeUndefined()
+    expect(store.dispatch(promiseApi.util.getRunningQueriesThunk())).toEqual([])
 
     value.resolve({ id: 1, label: 'updated' })
     const result = await upsert
