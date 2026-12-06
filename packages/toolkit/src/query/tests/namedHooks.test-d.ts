@@ -95,6 +95,12 @@ describe('named hook keys', () => {
       NamedHookKeys<typeof injected>
     >()
 
+    expectTypeOf(injected.useGetBQuery).not.toBeAny()
+    expectTypeOf(injected.useLazyGetBQuery).not.toBeAny()
+    expectTypeOf(injected.useGetPagesInfiniteQuery).not.toBeAny()
+    expectTypeOf(enhanced.useGetAQuery).not.toBeAny()
+    expectTypeOf(enhanced.useSetAMutation).not.toBeAny()
+
     expectTypeOf(injected.useGetBQuery).toEqualTypeOf(
       injected.endpoints.getB.useQuery,
     )
