@@ -26,6 +26,7 @@ import {
   type QueryDefinition,
   type ResultTypeFrom,
 } from '../endpointDefinitions'
+import type { MaybePromise } from '../tsHelpers'
 import { filterNullishValues } from '../utils'
 import { skipToken } from '../utils/skipToken'
 import {
@@ -136,7 +137,7 @@ export type StartQueryActionCreatorOptions = {
    * subscribe.
    */
   retainFor?: number
-  [forceQueryFnSymbol]?: () => QueryReturnValue
+  [forceQueryFnSymbol]?: () => MaybePromise<QueryReturnValue>
   [startReasonSymbol]?: QueryStartReason
 }
 
@@ -600,9 +601,9 @@ You must add the middleware for RTK-Query to function correctly!`,
         }
 
         const statePromise: AnyActionCreatorResult = Object.assign(
-          (forceQueryFn
-            ? // a query has been forced (upsertQueryData)
-              // -> we want to resolve it once data has been written with the data that will be written
+          (forceQueryFn && !ownRequest
+            ? // an upsertQueryData that runs alongside another request
+              // -> resolve once its own data has been written
               thunkResult.then(selectFromState)
             : request
               ? // resolve with the state right after this request settled,
@@ -667,12 +668,7 @@ You must add the middleware for RTK-Query to function correctly!`,
         )
 
         if (runtime && ownRequest) {
-          attachRequestPromise(
-            runtime,
-            requestId,
-            forceQueryFn ? undefined : statePromise,
-            abortRequest,
-          )
+          attachRequestPromise(runtime, requestId, statePromise)
           // The middleware finishes the request; this covers stores where its
           // handlers do not run, so the request cannot stay registered
           const finish = () => finishRequest(runtime, requestId, getState())

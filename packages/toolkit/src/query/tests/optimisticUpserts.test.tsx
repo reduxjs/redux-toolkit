@@ -675,6 +675,254 @@ describe('upsertQueryData failures', () => {
   })
 })
 
+describe('upsertQueryData with a promise', () => {
+  type Thing = { id: number; label: string }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    let reject!: (reason: unknown) => void
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+
+  const onQueryStarted = vi.fn()
+  const onCacheEntryAdded = vi.fn()
+  const transformResponse = vi.fn((raw: number) => ({
+    id: raw,
+    label: 'from server',
+  }))
+  const transformErrorResponse = vi.fn((error: unknown) => ({
+    transformed: error,
+  }))
+  let serverDelay = 0
+
+  const promiseApi = createApi({
+    baseQuery: async (id: number) => {
+      await delay(serverDelay)
+      return { data: id }
+    },
+    endpoints: (build) => ({
+      getThing: build.query<Thing, number>({
+        query: (id) => id,
+        transformResponse,
+        transformErrorResponse,
+        keepUnusedDataFor: 0.01,
+        async onQueryStarted(arg, { queryFulfilled }) {
+          onQueryStarted(arg)
+          await queryFulfilled.catch(() => {})
+        },
+        async onCacheEntryAdded(arg, { cacheDataLoaded }) {
+          onCacheEntryAdded(arg)
+          const { data } = await cacheDataLoaded
+          onCacheEntryAdded(data)
+        },
+      }),
+    }),
+  })
+  const promiseStoreRef = setupApiStore(promiseApi, undefined, {
+    withoutTestLifecycles: true,
+  })
+
+  beforeEach(() => {
+    promiseStoreRef.store.dispatch(promiseApi.util.resetApiState())
+    onQueryStarted.mockClear()
+    onCacheEntryAdded.mockClear()
+    transformResponse.mockClear()
+    transformErrorResponse.mockClear()
+    serverDelay = 0
+  })
+
+  const getRunning = (arg: number) =>
+    promiseStoreRef.store.dispatch(
+      promiseApi.util.getRunningQueryThunk('getThing', arg),
+    )
+
+  test('a resolved promise writes a fulfilled entry', async () => {
+    const { store } = promiseStoreRef
+    const select = promiseApi.endpoints.getThing.select(1)
+    const value = deferred<Thing>()
+
+    const upsert = store.dispatch(
+      promiseApi.util.upsertQueryData('getThing', 1, value.promise),
+    )
+
+    expect(select(store.getState()).status).toBe('pending')
+    const running = getRunning(1)
+    expect(running).toBeDefined()
+    expect(running?.requestId).toBe(upsert.requestId)
+
+    value.resolve({ id: 1, label: 'upserted' })
+    const result = await upsert
+    expect(result.status).toBe('fulfilled')
+    expect(result.data).toEqual({ id: 1, label: 'upserted' })
+    expect(await running).toEqual(result)
+
+    const entry = select(store.getState())
+    expect(entry.status).toBe('fulfilled')
+    expect(entry.data).toEqual({ id: 1, label: 'upserted' })
+    expect(transformResponse).not.toHaveBeenCalled()
+    expect(getRunning(1)).toBeUndefined()
+  })
+
+  test('a rejected promise writes an error entry', async () => {
+    const { store } = promiseStoreRef
+    const select = promiseApi.endpoints.getThing.select(1)
+    const error = { status: 500, message: 'nope' }
+
+    const result = await store.dispatch(
+      promiseApi.util.upsertQueryData('getThing', 1, Promise.reject(error)),
+    )
+
+    expect(result.status).toBe('rejected')
+    expect(result.isError).toBe(true)
+    expect(result.error).toEqual(error)
+
+    const entry = select(store.getState())
+    expect(entry.status).toBe('rejected')
+    expect(entry.error).toEqual(error)
+    expect(entry.data).toBeUndefined()
+    expect(transformErrorResponse).not.toHaveBeenCalled()
+    expect(getRunning(1)).toBeUndefined()
+  })
+
+  test('a rejected promise over a fulfilled entry leaves the entry unchanged', async () => {
+    const { store } = promiseStoreRef
+    const select = promiseApi.endpoints.getThing.select(1)
+
+    await store.dispatch(promiseApi.endpoints.getThing.initiate(1))
+    const before = select(store.getState())
+    expect(before.status).toBe('fulfilled')
+
+    await store.dispatch(
+      promiseApi.util.upsertQueryData(
+        'getThing',
+        1,
+        Promise.reject({ status: 500 }),
+      ),
+    )
+
+    const entry = select(store.getState())
+    expect(entry.status).toBe('fulfilled')
+    expect(entry.data).toEqual(before.data)
+    expect(entry.error).toBeUndefined()
+  })
+
+  test('a promise over a fulfilled entry keeps the old data until it resolves', async () => {
+    const { store } = promiseStoreRef
+    const select = promiseApi.endpoints.getThing.select(1)
+    const subscription = store.dispatch(
+      promiseApi.endpoints.getThing.initiate(1),
+    )
+    await subscription
+    const value = deferred<Thing>()
+
+    const upsert = store.dispatch(
+      promiseApi.util.upsertQueryData('getThing', 1, value.promise),
+    )
+    expect(select(store.getState()).status).toBe('fulfilled')
+    expect(select(store.getState()).data).toEqual({
+      id: 1,
+      label: 'from server',
+    })
+    expect(getRunning(1)?.requestId).toBe(upsert.requestId)
+
+    value.resolve({ id: 1, label: 'updated' })
+    const result = await upsert
+    expect(result.data).toEqual({ id: 1, label: 'updated' })
+    expect(select(store.getState()).data).toEqual({ id: 1, label: 'updated' })
+    subscription.unsubscribe()
+  })
+
+  test('a plain value works as before', async () => {
+    const { store } = promiseStoreRef
+    const select = promiseApi.endpoints.getThing.select(1)
+
+    const upsert = store.dispatch(
+      promiseApi.util.upsertQueryData('getThing', 1, { id: 1, label: 'plain' }),
+    )
+    expect(getRunning(1)?.requestId).toBe(upsert.requestId)
+
+    const result = await upsert
+    expect(result.status).toBe('fulfilled')
+    expect(result.data).toEqual({ id: 1, label: 'plain' })
+    expect(select(store.getState()).data).toEqual({ id: 1, label: 'plain' })
+    expect(transformResponse).not.toHaveBeenCalled()
+    expect(getRunning(1)).toBeUndefined()
+  })
+
+  test('getRunningQueryThunk returns a forced refetch while it runs', async () => {
+    const { store } = promiseStoreRef
+
+    const subscription = store.dispatch(
+      promiseApi.endpoints.getThing.initiate(1),
+    )
+    await subscription
+    serverDelay = 20
+
+    const refetch = store.dispatch(
+      promiseApi.endpoints.getThing.initiate(1, {
+        subscribe: false,
+        forceRefetch: true,
+      }),
+    )
+    const running = getRunning(1)
+    expect(running).toBe(refetch)
+
+    const result = await running
+    expect(result?.status).toBe('fulfilled')
+    expect(result?.requestId).toBe(refetch.requestId)
+    expect(getRunning(1)).toBeUndefined()
+    subscription.unsubscribe()
+  })
+
+  test('the entry is not collected while the promise is pending', async () => {
+    const { store } = promiseStoreRef
+    const select = promiseApi.endpoints.getThing.select(1)
+    const value = deferred<Thing>()
+
+    const upsert = store.dispatch(
+      promiseApi.util.upsertQueryData('getThing', 1, value.promise),
+    )
+    await delay(50)
+    expect(select(store.getState()).status).toBe('pending')
+    expect(getRunning(1)).toBeDefined()
+
+    value.resolve({ id: 1, label: 'late' })
+    await upsert
+    expect(select(store.getState()).data).toEqual({ id: 1, label: 'late' })
+
+    await delay(50)
+    expect(select(store.getState()).status).toBe('uninitialized')
+  })
+
+  test('lifecycles run as for a plain value', async () => {
+    const { store } = promiseStoreRef
+
+    await store.dispatch(
+      promiseApi.util.upsertQueryData('getThing', 1, { id: 1, label: 'plain' }),
+    )
+    await store.dispatch(
+      promiseApi.util.upsertQueryData(
+        'getThing',
+        2,
+        Promise.resolve({ id: 2, label: 'promise' }),
+      ),
+    )
+    await delay(1)
+
+    expect(onQueryStarted.mock.calls).toEqual([[1], [2]])
+    expect(onCacheEntryAdded.mock.calls).toEqual([
+      [1],
+      [{ id: 1, label: 'plain' }],
+      [2],
+      [{ id: 2, label: 'promise' }],
+    ])
+  })
+})
+
 describe('full integration', () => {
   test('success case', async () => {
     baseQuery

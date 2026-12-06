@@ -295,20 +295,16 @@ export function startRequest(
   record.request = request
 }
 
-/**
- * Returns the request `initiate` started, if it is still running. Without a
- * `promise` (`upsertQueryData`), the running query thunks do not list it.
- */
+/** Returns the request `initiate` started, if it is still running. */
 export function attachRequestPromise(
   runtime: StoreRuntime,
   requestId: string,
-  promise: RunningQuery | undefined,
-  abort: () => void,
+  promise: RunningQuery,
 ): RunningRequest | undefined {
   const request = runtime.requests.get(requestId)
   if (!request) return undefined
   request.promise = promise
-  request.abort = promise ? () => promise.abort() : abort
+  request.abort = () => promise.abort()
   // Removed while its `pending` was still being handled
   if (request.removed) request.abort()
   return request
