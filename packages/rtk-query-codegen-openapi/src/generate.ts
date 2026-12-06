@@ -426,6 +426,7 @@ export async function generateApi(
     outputRegexConstants = false,
     operationIdTransformer = 'camelCase',
     exportAllSchemas = false,
+    banner,
   }: GenerationOptions
 ) {
   const v3Doc = (v3DocCache[spec] ??= await getV3Doc(spec, httpResolverOptions));
@@ -498,7 +499,7 @@ export async function generateApi(
     apiFile = apiFile.replace(/\.[jt]sx?$/, '');
   }
 
-  return printer.printNode(
+  const printed = printer.printNode(
     ts.EmitHint.Unspecified,
     factory.createSourceFile(
       [
@@ -560,6 +561,8 @@ export async function generateApi(
     ),
     resultFile
   );
+
+  return banner ? `${banner}\n${printed}` : printed;
 
   /**
    * Collects the distinct tags declared across every operation, preserving
