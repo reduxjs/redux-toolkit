@@ -297,8 +297,9 @@ export function fetchBaseQuery({
         config.headers.delete('content-type')
       }
 
-      // A `jsonContentType` set here marks the body as JSON, even when
-      // `isJsonContentType` does not match it (e.g. `application/merge-patch+json`)
+      // A `jsonContentType` set here marks the body as JSON, even when the
+      // default `isJsonContentType` does not match it (e.g.
+      // `application/merge-patch+json`). A custom `isJsonContentType` decides.
       let setJsonContentType = false
       if (!config.headers.has('content-type') && bodyIsJsonifiable) {
         config.headers.set('content-type', jsonContentType)
@@ -307,7 +308,9 @@ export function fetchBaseQuery({
 
       if (
         bodyIsJsonifiable &&
-        (setJsonContentType || isJsonContentType(config.headers))
+        ((setJsonContentType &&
+          isJsonContentType === defaultIsJsonContentType) ||
+          isJsonContentType(config.headers))
       ) {
         config.body = JSON.stringify(config.body, jsonReplacer)
       }
