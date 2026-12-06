@@ -7,6 +7,7 @@ import type {
 import type {
   Api,
   ApiContext,
+  ApiEndpointInfiniteQuery,
   ApiEndpointMutation,
   ApiEndpointQuery,
   BaseQueryFn,
@@ -48,8 +49,10 @@ import type { UninitializedValue } from './constants'
 import { UNINITIALIZED_VALUE } from './constants'
 import type { ReactHooksModuleOptions } from './module'
 import {
+  reactUse,
   useCallback,
   useDebugValue,
+  useDeferredValueIfAvailable,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -92,6 +95,7 @@ export type QueryHooks<
   useQuerySubscription: UseQuerySubscription<Definition>
   useLazyQuerySubscription: UseLazyQuerySubscription<Definition>
   useQueryState: UseQueryState<Definition>
+  useSuspenseQuery: UseSuspenseQuery<Definition>
 }
 
 export type InfiniteQueryHooks<
@@ -100,6 +104,7 @@ export type InfiniteQueryHooks<
   useInfiniteQuery: UseInfiniteQuery<Definition>
   useInfiniteQuerySubscription: UseInfiniteQuerySubscription<Definition>
   useInfiniteQueryState: UseInfiniteQueryState<Definition>
+  useSuspenseInfiniteQuery: UseSuspenseInfiniteQuery<Definition>
 }
 
 export type MutationHooks<
@@ -1361,6 +1366,132 @@ export type UseInfiniteQueryStateDefaultResult<
   status: QueryStatus
 }
 
+/**
+ * Which field must be defined before a Suspense query hook stops suspending.
+ *
+ * - `'currentData'`: suspend whenever the cache entry for the current arg has
+ *   no data, including after an arg change.
+ * - `'data'`: suspend only when there is no data at all. After an arg change,
+ *   the hook keeps returning the previous arg's data while the new arg loads,
+ *   like `useQuery` does.
+ */
+export type SuspendOn = 'currentData' | 'data'
+
+export type UseSuspenseQueryBaseOptions = {
+  /**
+   * Defaults to `'currentData'`.
+   */
+  suspendOn?: SuspendOn
+  /**
+   * Read the arg through `useDeferredValue`, so that an arg change that is not
+   * inside a transition keeps showing the old content instead of the Suspense
+   * fallback. Defaults to `false`.
+   */
+  deferArg?: boolean
+  /**
+   * How long, in seconds, the cache entry is kept after a suspended render
+   * starts or joins a request and no component has subscribed yet.
+   * Defaults to the larger of the endpoint's `keepUnusedDataFor` and 30.
+   */
+  retainFor?: number
+}
+
+export type UseSuspenseQueryOptions<
+  D extends QueryDefinition<any, any, any, any>,
+> = SubscriptionOptions<D> &
+  UseSuspenseQueryBaseOptions & {
+    refetchOnMountOrArgChange?: boolean | number
+  }
+
+export type UseSuspenseQueryResult<
+  D extends QueryDefinition<any, any, any, any>,
+> = TSHelpersId<
+  | Extract<UseQueryStateDefaultResult<D>, { isSuccess: true }>
+  | TSHelpersOverride<
+      Extract<UseQueryStateDefaultResult<D>, { isError: true }>,
+      { data: ResultTypeFrom<D> }
+    >
+> &
+  UseQuerySubscriptionResult<D>
+
+/**
+ * A React hook that reads cached data like `useQuery`, but suspends the
+ * component while the data for the current arg is loading, and throws the
+ * error to the nearest error boundary when the request fails without data.
+ *
+ * `data` is always defined, unless the arg can be `skipToken`. There is no
+ * `skip` option: pass `skipToken` as the arg to skip the query.
+ */
+export type UseSuspenseQuery<D extends QueryDefinition<any, any, any, any>> = {
+  (
+    arg: QueryArgFrom<D>,
+    options?: UseSuspenseQueryOptions<D>,
+  ): UseSuspenseQueryResult<D>
+  (
+    arg: QueryArgFrom<D> | SkipToken,
+    options?: UseSuspenseQueryOptions<D>,
+  ): UseSuspenseQueryResult<D> | UseQueryHookResult<D>
+}
+
+export type TypedUseSuspenseQuery<
+  ResultType,
+  QueryArg,
+  BaseQuery extends BaseQueryFn,
+> = UseSuspenseQuery<
+  QueryDefinition<QueryArg, BaseQuery, string, ResultType, string>
+>
+
+export type UseSuspenseInfiniteQueryOptions<
+  D extends InfiniteQueryDefinition<any, any, any, any, any>,
+> = Omit<UseInfiniteQuerySubscriptionOptions<D>, 'skip'> &
+  UseSuspenseQueryBaseOptions
+
+export type UseSuspenseInfiniteQueryResult<
+  D extends InfiniteQueryDefinition<any, any, any, any, any>,
+> = TSHelpersId<
+  | Extract<UseInfiniteQueryStateDefaultResult<D>, { isSuccess: true }>
+  | TSHelpersOverride<
+      Extract<UseInfiniteQueryStateDefaultResult<D>, { isError: true }>,
+      { data: InfiniteData<ResultTypeFrom<D>, PageParamFrom<D>> }
+    >
+> &
+  Pick<
+    UseInfiniteQuerySubscriptionResult<D>,
+    'refetch' | 'fetchNextPage' | 'fetchPreviousPage'
+  >
+
+/**
+ * The infinite query version of `useSuspenseQuery`.
+ */
+export type UseSuspenseInfiniteQuery<
+  D extends InfiniteQueryDefinition<any, any, any, any, any>,
+> = {
+  (
+    arg: InfiniteQueryArgFrom<D>,
+    options?: UseSuspenseInfiniteQueryOptions<D>,
+  ): UseSuspenseInfiniteQueryResult<D>
+  (
+    arg: InfiniteQueryArgFrom<D> | SkipToken,
+    options?: UseSuspenseInfiniteQueryOptions<D>,
+  ): UseSuspenseInfiniteQueryResult<D> | UseInfiniteQueryHookResult<D>
+}
+
+export type TypedUseSuspenseInfiniteQuery<
+  ResultType,
+  QueryArg,
+  PageParam,
+  BaseQuery extends BaseQueryFn,
+> = UseSuspenseInfiniteQuery<
+  InfiniteQueryDefinition<
+    QueryArg,
+    PageParam,
+    BaseQuery,
+    string,
+    ResultType,
+    string
+  >
+>
+
 export type MutationStateSelector<
   R extends Record<string, any>,
   D extends MutationDefinition<any, any, any, any>,
@@ -1519,6 +1650,28 @@ const COMMON_HOOK_DEBUG_FIELDS = [
   'error',
 ] as const
 
+/** Seconds a Suspense query hook keeps an entry it started while suspended. */
+const DEFAULT_SUSPENSE_RETAIN_FOR = 30
+/** Shortest retention, in seconds, a Suspense query hook asks for. */
+const MIN_SUSPENSE_TIMER = 1
+
+/** Running requests a Suspense query hook has already asked to retain. */
+const retainedSuspenseRequests = new WeakSet<PromiseLike<unknown>>()
+
+/**
+ * Thrown when React resumes a suspended Suspense query hook but the cache
+ * entry still has no data, for example because it was removed while the
+ * component was suspended.
+ */
+export class SuspenseResolvedWithoutDataError extends Error {
+  constructor(public endpointName: string) {
+    super(
+      `Suspense query hook for "${endpointName}": the request settled but the cache entry has no data`,
+    )
+    this.name = 'SuspenseResolvedWithoutDataError'
+  }
+}
+
 type GenericPrefetchThunk = (
   endpointName: any,
   arg: any,
@@ -1606,6 +1759,7 @@ export function buildHooks<Definitions extends EndpointDefinitions>({
   }
 
   let hasWarnedAboutStoreChange = false
+  let hasWarnedAboutSuspenseSelectFromResult = false
 
   // Only called in development builds. The hooks keep subscriptions and
   // request ids from the store they first rendered with, so a swapped store
@@ -1995,6 +2149,100 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
     return promiseRef.current.refetch() as T
   }
 
+  function useSuspenseQueryCommonImpl<
+    Result extends {
+      isError: boolean
+      isFetching: boolean
+      error?: unknown
+      data?: unknown
+      currentData?: unknown
+    },
+  >(
+    endpointName: string,
+    arg: unknown,
+    {
+      suspendOn = 'currentData',
+      deferArg = false,
+      retainFor = DEFAULT_SUSPENSE_RETAIN_FOR,
+      ...baseOptions
+    }: UseSuspenseQueryBaseOptions & {
+      initialPageParam?: unknown
+    },
+    useBaseHook: (arg: any, options: { skip?: boolean }) => Result,
+  ): Result {
+    // The suspend and throw checks below read status fields that a
+    // `selectFromResult` could remove, so it is not passed through.
+    if ('selectFromResult' in baseOptions) {
+      const { selectFromResult, ...rest } =
+        baseOptions as typeof baseOptions & {
+          selectFromResult?: unknown
+        }
+      if (
+        process.env.NODE_ENV !== 'production' &&
+        selectFromResult !== undefined &&
+        !hasWarnedAboutSuspenseSelectFromResult
+      ) {
+        hasWarnedAboutSuspenseSelectFromResult = true
+        console.warn(
+          `The Suspense hooks for endpoint "${endpointName}" do not support \`selectFromResult\`, so it was ignored. Use \`useQueryState\` with \`selectFromResult\` in a component below the Suspense hook instead.`,
+        )
+      }
+      baseOptions = rest
+    }
+    const deferredArg = useDeferredValueIfAvailable(arg)
+    const effectiveArg = deferArg ? deferredArg : arg
+    const dispatch = useDispatch<ThunkDispatch<any, any, UnknownAction>>()
+
+    const result = useBaseHook(effectiveArg, { ...baseOptions, skip: false })
+
+    if (effectiveArg === skipToken) return result
+
+    if (
+      result.isError &&
+      result.currentData === undefined &&
+      !result.isFetching
+    ) {
+      throw result.error
+    }
+
+    const missing =
+      suspendOn === 'data'
+        ? result.data === undefined
+        : result.currentData === undefined
+    if (!missing) return result
+
+    // Query and infinite query endpoints share `initiate` and
+    // `getRunningQuery`; the infinite query type also accepts
+    // `initialPageParam`.
+    const endpoint = api.endpoints[endpointName] as ApiEndpointInfiniteQuery<
+      InfiniteQueryDefinition<any, any, any, any, any>,
+      any
+    >
+    let promise: PromiseLike<unknown> | undefined = dispatch(
+      endpoint.getRunningQuery(effectiveArg),
+    )
+    if (!promise || !retainedSuspenseRequests.has(promise)) {
+      // Starts the request, or joins the running one. Joining still goes
+      // through `initiate` so the cache entry is retained for `retainFor`
+      // whoever started the request.
+      const started = dispatch(
+        endpoint.initiate(effectiveArg, {
+          subscribe: false,
+          retainFor: Math.max(retainFor, MIN_SUSPENSE_TIMER),
+          initialPageParam: baseOptions.initialPageParam,
+        }),
+      )
+      // `initiate` returns a new promise on every call; React needs the
+      // same promise across retries.
+      promise = dispatch(endpoint.getRunningQuery(effectiveArg)) ?? started
+      retainedSuspenseRequests.add(promise)
+    }
+
+    if (!reactUse) throw promise
+    reactUse(promise)
+    throw new SuspenseResolvedWithoutDataError(endpointName)
+  }
+
   function buildQueryHooks(endpointName: string): QueryHooks<any> {
     const useQuerySubscription: UseQuerySubscription<any> = (
       arg: any,
@@ -2117,10 +2365,17 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       queryStatePreSelector,
     )
 
-    return {
+    const queryHooks: QueryHooks<any> = {
       useQueryState,
       useQuerySubscription,
       useLazyQuerySubscription,
+      useSuspenseQuery: ((arg: any, options = {}) =>
+        useSuspenseQueryCommonImpl(
+          endpointName,
+          arg,
+          options,
+          queryHooks.useQuery,
+        )) as UseSuspenseQuery<any>,
       useLazyQuery(options) {
         const [trigger, arg, { reset }] = useLazyQuerySubscription(options)
         const queryStateResults = useQueryState(arg, {
@@ -2153,6 +2408,7 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
         )
       },
     }
+    return queryHooks
   }
 
   function buildInfiniteQueryHooks(
@@ -2251,9 +2507,16 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
     const useInfiniteQueryState: UseInfiniteQueryState<any> =
       buildUseQueryState(endpointName, infiniteQueryStatePreSelector)
 
-    return {
+    const infiniteQueryHooks: InfiniteQueryHooks<any> = {
       useInfiniteQueryState,
       useInfiniteQuerySubscription,
+      useSuspenseInfiniteQuery: ((arg: any, options = {}) =>
+        useSuspenseQueryCommonImpl(
+          endpointName,
+          arg,
+          options,
+          infiniteQueryHooks.useInfiniteQuery,
+        )) as UseSuspenseInfiniteQuery<any>,
       useInfiniteQuery(arg, options) {
         const { refetch, fetchNextPage, fetchPreviousPage } =
           useInfiniteQuerySubscription(arg, options)
@@ -2284,6 +2547,7 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
         )
       },
     }
+    return infiniteQueryHooks
   }
 
   function buildMutationHook(name: string): UseMutation<any> {

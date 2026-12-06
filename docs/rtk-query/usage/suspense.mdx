@@ -1,0 +1,200 @@
+---
+id: suspense
+title: Suspense
+sidebar_label: Suspense
+hide_title: true
+description: 'RTK Query > Usage > Suspense: reading query data with React Suspense and error boundaries'
+---
+
+&nbsp;
+
+# Suspense
+
+## Overview
+
+Every query endpoint has a `useSuspenseQuery` hook, and every infinite query endpoint has a `useSuspenseInfiniteQuery` hook. They are also available under generated names, such as `useSuspenseGetPostQuery` and `useSuspenseGetPostsInfiniteQuery`.
+
+The OpenAPI code generator (`@rtk-query/codegen-openapi`) doesn't export the `useSuspense…Query` names yet ([#5678](https://github.com/reduxjs/redux-toolkit/issues/5678)). Until it does, read them from the generated API object, such as `api.useSuspenseGetPostQuery`.
+
+A Suspense hook works like `useQuery`, with two differences:
+
+- While there is no data for the current arg, the component suspends and the nearest `<Suspense>` boundary shows its fallback.
+- If the request fails and there is no data to show, the hook throws the error to the nearest error boundary.
+
+Because of this, `data` is always defined in the result, and you don't need to check `isLoading` or `isError` in the component.
+
+```tsx title="Using a Suspense query hook"
+import { Suspense } from 'react'
+import { useSuspenseGetPostQuery } from './services/posts'
+
+function Post({ id }: { id: number }) {
+  // highlight-next-line
+  const { data: post } = useSuspenseGetPostQuery(id)
+  // `post` is always defined here
+  return <h1>{post.title}</h1>
+}
+
+function PostPage({ id }: { id: number }) {
+  return (
+    <Suspense fallback={<div>Loading...</div>}>
+      <Post id={id} />
+    </Suspense>
+  )
+}
+```
+
+The Suspense hooks share the cache with the other hooks. If the data for an arg is already in the cache, the hook returns it without suspending. If another component has already started a request for the same arg, the hook waits for that request instead of starting a new one.
+
+## Hook options
+
+Suspense hooks accept the same subscription options as `useQuery`, including `pollingInterval`, `refetchOnFocus`, `refetchOnReconnect` and `refetchOnMountOrArgChange`. Background refetches do not suspend: the component keeps showing the cached data while they run.
+
+They also accept these options:
+
+| Option      | Default         | Description                                                                                                                                                                           |
+| ----------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `suspendOn` | `'currentData'` | `'currentData'` suspends whenever there is no data for the current arg. `'data'` suspends only when there is no data at all, and shows the previous arg's data while a new arg loads. |
+| `deferArg`  | `false`         | Read the arg through `useDeferredValue`. See [Changing the arg](#changing-the-arg).                                                                                                   |
+| `retainFor` | `30`            | Seconds to keep the cache entry after a suspended render requests it. See [Cache lifetime while suspended](#cache-lifetime-while-suspended).                                          |
+
+There is no `skip` option. Use [`skipToken`](#skipping-a-query) instead.
+
+There is no `selectFromResult` option either, because the hook needs the full result to decide whether to suspend. To read part of the result and rerender only when that part changes, call the Suspense hook in a parent component, then use `useQueryState` with `selectFromResult` in a child below it. The parent only renders the child once the data is loaded, but `useQueryState` still types `data` as possibly `undefined`.
+
+## Errors and error boundaries
+
+When the request fails and there is no data for the arg, the hook throws the query's `error` value to the nearest error boundary. This is the same value `useQuery` returns in `error`, such as a `FetchBaseQueryError` or the `error` returned by a `queryFn`. It is usually not an `Error` instance.
+
+If an error happens during a background refetch and data is already cached, the hook does not throw. The result has `isError: true` and the cached `data`, like `useQuery`.
+
+The failed cache entry keeps its error. If an error boundary resets and renders the component again, the hook would find the same error and throw it again. To retry, dispatch `api.util.resetQueryError(endpointName, arg)` from the boundary's reset handler. It starts a new request for that entry, so the hook suspends on that request instead of throwing.
+
+```tsx title="Retrying from an error boundary"
+import { Suspense } from 'react'
+import { ErrorBoundary } from 'react-error-boundary'
+import { useDispatch } from 'react-redux'
+import { api } from './services/posts'
+
+function PostPage({ id }: { id: number }) {
+  const dispatch = useDispatch()
+  return (
+    <ErrorBoundary
+      // highlight-next-line
+      onReset={() => dispatch(api.util.resetQueryError('getPost', id))}
+      fallbackRender={({ resetErrorBoundary }) => (
+        <button onClick={resetErrorBoundary}>Retry</button>
+      )}
+    >
+      <Suspense fallback={<div>Loading...</div>}>
+        <Post id={id} />
+      </Suspense>
+    </ErrorBoundary>
+  )
+}
+```
+
+`resetQueryError` returns the running query, the same as `initiate`, so you can also `await` it.
+
+## Changing the arg
+
+With the default `suspendOn: 'currentData'`, changing the arg to one that is not cached makes the component suspend again, and the `<Suspense>` boundary replaces the old content with the fallback.
+
+To keep the old content on screen while the new arg loads, use one of these:
+
+- Change the arg inside a transition, with `startTransition` or `useTransition`. React keeps showing the old content until the new content is ready, and `isPending` from `useTransition` tells you that a change is in progress.
+- Pass `deferArg: true`. The hook reads the arg through `useDeferredValue`, so an arg change outside a transition still keeps the old content until the new data is ready. Use this when you don't control where the arg changes, such as an arg read from a router or a text input.
+- Pass `suspendOn: 'data'`. The hook does not suspend for the new arg. It returns the previous arg's `data` while the new arg loads, with `isFetching: true` and `currentData: undefined`, like `useQuery` does.
+
+```tsx title="Keeping old content during an arg change"
+function SearchResults({ query }: { query: string }) {
+  // highlight-next-line
+  const { data } = useSuspenseSearchQuery(query, { deferArg: true })
+  return <ResultList results={data} />
+}
+```
+
+## Avoiding waterfalls
+
+A component that calls two Suspense hooks fetches them one after the other. The first hook suspends before the second hook runs, so the second request starts only after the first one settles.
+
+```tsx title="A waterfall"
+function PostWithAuthor({ id, authorId }: { id: number; authorId: number }) {
+  const { data: post } = useSuspenseGetPostQuery(id)
+  // This request starts only after `getPost` settles
+  const { data: author } = useSuspenseGetUserQuery(authorId)
+  // ...
+}
+```
+
+To start the requests together, use one of these:
+
+- Read each query in its own component, and put those components under the same `<Suspense>` boundary. React renders the siblings before it shows the fallback, so both requests start in the same pass.
+- Start the requests before rendering, with `dispatch(api.util.prefetch('getUser', authorId))` or `initiate`, for example in a route loader or an event handler. The hooks then wait on the requests that are already running instead of starting new ones.
+
+If the second query needs data from the first, it has to wait for the first one anyway.
+
+## Skipping a query
+
+Pass [`skipToken`](../api/created-api/hooks.mdx#skiptoken) as the arg to skip a query. A skipped Suspense hook never suspends or throws, and returns the same result as `useQuery` with `skipToken`. That means `data` may be `undefined`, and the result type reflects that:
+
+```tsx title="Skipping a Suspense query"
+import { skipToken } from '@reduxjs/toolkit/query/react'
+
+function User({ id }: { id?: number }) {
+  const result = useSuspenseGetUserQuery(id ?? skipToken)
+  // `result.data` is `User | undefined` here
+}
+```
+
+The Suspense hooks have two overloads. The first takes a plain arg and returns a result where `data` is never `undefined`. The second takes an arg that may be `skipToken` and also allows the full `useQuery`-style result, where `data` may be `undefined`.
+
+:::tip
+
+TypeScript's `ReturnType` picks the last overload, so it gives the wider `skipToken` result. If you need to name the result type, use `UseSuspenseQueryResult<typeof api.endpoints.getUser.Types.QueryDefinition>` or `TypedUseSuspenseQuery` instead of `ReturnType`.
+
+:::
+
+## Infinite queries
+
+`useSuspenseInfiniteQuery` suspends until the first page is loaded. It accepts the same subscription options as `useInfiniteQuery`, such as `initialPageParam` and `refetchCachedPages`, plus the Suspense options above. Like `useSuspenseQuery`, it has no `skip` option.
+
+`fetchNextPage` and `fetchPreviousPage` do not suspend. Use `isFetchingNextPage` and `isFetchingPreviousPage` to show a loading state for the extra page.
+
+## Cache lifetime while suspended
+
+When a component suspends on its first render, React does not run its effects, so the hook cannot add a subscription for the cache entry. If React then discards that render, such as when the user navigates away before the data arrives, nothing would ever subscribe to the entry.
+
+To avoid an unbounded cache, the hook asks for the entry to be kept for `retainFor` seconds without a subscription. That time starts once the request has settled and nothing subscribes to the entry. For an abandoned render, that is when the request settles. While components subscribe to the entry, it stays in the cache as usual. Once nothing subscribes, it is removed when the `retainFor` time runs out or after `keepUnusedDataFor`, whichever is later. Unsubscribing does not restart the `retainFor` time. This also applies when the hook waits on a request that something else started.
+
+The default is 30 seconds. Raise it if your app can stay suspended longer than that before showing data, for example during a slow transition. Values below 1 second are raised to 1 second.
+
+## Batching
+
+:::warning
+
+Suspense hooks need the store to use the `autoBatchEnhancer`. A suspended render starts a request while React is rendering. The enhancer delays the store notifications for that request's actions until later (by default, the next animation frame). Without it, other mounted components are notified during the render, and React logs this warning, with the component names in place of `%s`:
+
+```text
+Cannot update a component (`%s`) while rendering a different component (`%s`).
+```
+
+`configureStore` adds the `autoBatchEnhancer` by default. If you pass your own `enhancers` callback, keep the default enhancers:
+
+```ts
+const store = configureStore({
+  reducer,
+  // highlight-next-line
+  enhancers: (getDefaultEnhancers) => getDefaultEnhancers().concat(myEnhancer),
+})
+```
+
+:::
+
+## React 18 and React 19
+
+The Suspense hooks work with React 18 and React 19.
+
+- With React 19, the hook waits on the request with `use()`.
+- With React 18, the hook throws the request promise, which React 18 treats as a suspension.
+
+In both versions the component suspends, shows the fallback, and renders again when the request settles. The hook options and results are the same.
