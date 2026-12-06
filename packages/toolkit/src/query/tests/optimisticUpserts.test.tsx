@@ -788,6 +788,24 @@ describe('upsertQueryData with a promise', () => {
     expect(getRunning(1)).toBeUndefined()
   })
 
+  test.each([undefined, null, 0, ''])(
+    'a promise rejected with %j writes an error entry',
+    async (reason) => {
+      const { store } = promiseStoreRef
+
+      const result = await store.dispatch(
+        promiseApi.util.upsertQueryData('getThing', 1, Promise.reject(reason)),
+      )
+
+      expect(result.status).toBe('rejected')
+      expect(result.isError).toBe(true)
+      expect(result.data).toBeUndefined()
+      expect(promiseApi.endpoints.getThing.select(1)(store.getState())).toEqual(
+        result,
+      )
+    },
+  )
+
   test('a rejected promise over a fulfilled entry leaves the entry unchanged', async () => {
     const { store } = promiseStoreRef
     const select = promiseApi.endpoints.getThing.select(1)

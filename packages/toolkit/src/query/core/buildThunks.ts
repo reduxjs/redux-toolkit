@@ -591,7 +591,9 @@ export function buildThunks<
             isThenable(value)
               ? Promise.resolve(value).then(
                   (data) => ({ data }),
-                  (error: unknown) => ({ error }),
+                  (error: unknown) => {
+                    throw new HandledError(error)
+                  },
                 )
               : { data: value },
         }),
