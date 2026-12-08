@@ -14,9 +14,7 @@ import type {
 
 type QueryHookNames<Definitions extends EndpointDefinitions> = {
   [
-    K in keyof Definitions as Definitions[K] extends {
-      type: DefinitionType.query
-    }
+    K in keyof Definitions as Definitions[K]['type'] extends DefinitionType.query
       ? `use${Capitalize<K & string>}Query`
       : never
   ]: UseQuery<Extract<Definitions[K], QueryDefinition<any, any, any, any>>>
@@ -24,9 +22,7 @@ type QueryHookNames<Definitions extends EndpointDefinitions> = {
 
 type LazyQueryHookNames<Definitions extends EndpointDefinitions> = {
   [
-    K in keyof Definitions as Definitions[K] extends {
-      type: DefinitionType.query
-    }
+    K in keyof Definitions as Definitions[K]['type'] extends DefinitionType.query
       ? `useLazy${Capitalize<K & string>}Query`
       : never
   ]: UseLazyQuery<Extract<Definitions[K], QueryDefinition<any, any, any, any>>>
@@ -34,9 +30,7 @@ type LazyQueryHookNames<Definitions extends EndpointDefinitions> = {
 
 type InfiniteQueryHookNames<Definitions extends EndpointDefinitions> = {
   [
-    K in keyof Definitions as Definitions[K] extends {
-      type: DefinitionType.infinitequery
-    }
+    K in keyof Definitions as Definitions[K]['type'] extends DefinitionType.infinitequery
       ? `use${Capitalize<K & string>}InfiniteQuery`
       : never
   ]: UseInfiniteQuery<
@@ -46,9 +40,7 @@ type InfiniteQueryHookNames<Definitions extends EndpointDefinitions> = {
 
 type MutationHookNames<Definitions extends EndpointDefinitions> = {
   [
-    K in keyof Definitions as Definitions[K] extends {
-      type: DefinitionType.mutation
-    }
+    K in keyof Definitions as Definitions[K]['type'] extends DefinitionType.mutation
       ? `use${Capitalize<K & string>}Mutation`
       : never
   ]: UseMutation<

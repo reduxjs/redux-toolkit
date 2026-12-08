@@ -73,10 +73,13 @@ export interface QueryKeyRecord {
   poll?: QueryPollState
   cacheLifecycle?: CacheLifecycle
   /**
-   * The longest `retainFor` (in seconds) any `initiate` asked for, kept until
-   * the entry is removed
+   * The longest `retainFor` (in seconds) any `initiate` asked for that has not
+   * started counting yet. It starts once nothing subscribes and no request
+   * runs, and moves to `retainUntil`.
    */
   retainFor?: number
+  /** Timestamp until which `retainFor` keeps the entry */
+  retainUntil?: number
 }
 
 export interface StoreRuntime {
@@ -93,6 +96,18 @@ export interface StoreRuntime {
   invalidatedRequestIds: Set<string>
   pendingRequestIds: Set<string>
   pendingTagInvalidations: FullTagDescription<string>[]
+  /** The highest `seq` of any started query or mutation */
+  lastSeq: number
+  /**
+   * `seq` of each running query request, for `invalidationBehavior: 'immediately'`
+   */
+  runningQuerySeqs: Map<string, number>
+  /**
+   * Tag invalidations that ran while queries were running, for
+   * `invalidationBehavior: 'immediately'`. `seq` is the `lastSeq` at the
+   * time, so an entry applies to requests that started at or before it.
+   */
+  invalidationLog: { seq: number; tags: FullTagDescription<string>[] }[]
   subscriptionSync: {
     /** Keys whose subscribers changed since the last sync to the store */
     changedKeys: Set<string>
@@ -136,6 +151,9 @@ export function createStoreRuntime(): StoreRuntime {
     invalidatedRequestIds: new Set(),
     pendingRequestIds: new Set(),
     pendingTagInvalidations: [],
+    lastSeq: 0,
+    runningQuerySeqs: new Map(),
+    invalidationLog: [],
     subscriptionSync: { changedKeys: new Set(), syncedKeys: new Set() },
     pendingPollingUpdates: { keys: new Set() },
     reset: () => resetStoreRuntime(runtime),
@@ -155,6 +173,8 @@ function resetStoreRuntime(runtime: StoreRuntime) {
   runtime.pendingRequestIds.clear()
   runtime.pendingTagInvalidations = []
   runtime.invalidatedRequestIds.clear()
+  runtime.runningQuerySeqs.clear()
+  runtime.invalidationLog = []
 
   const removedRequests: RunningRequest[] = []
   for (const request of runtime.requests.values()) {
@@ -203,7 +223,8 @@ export function pruneRecord(runtime: StoreRuntime, key: string) {
     !record.gc &&
     !record.poll &&
     !record.cacheLifecycle &&
-    !record.retainFor
+    !record.retainFor &&
+    !record.retainUntil
   ) {
     runtime.queries.delete(key)
   }
@@ -376,13 +397,40 @@ export function retainRecord(
 }
 
 /**
+ * How many more seconds `retainFor` keeps the key. Once nothing subscribes and
+ * no request runs, a pending `retainFor` becomes a deadline counted from now,
+ * so later unsubscribes do not restart it.
+ */
+export function remainingRetainSeconds(
+  runtime: StoreRuntime,
+  key: string,
+): number {
+  const record = runtime.queries.get(key)
+  if (!record) return 0
+  const now = Date.now()
+  if (record.retainFor && !record.subscribers?.size && !record.request) {
+    record.retainUntil = Math.max(
+      record.retainUntil ?? 0,
+      now + record.retainFor * 1000,
+    )
+    record.retainFor = undefined
+  }
+  const fromDeadline = (record.retainUntil ?? 0) - now
+  if (record.retainUntil !== undefined && fromDeadline <= 0) {
+    record.retainUntil = undefined
+  }
+  return Math.max(record.retainFor ?? 0, fromDeadline / 1000, 0)
+}
+
+/**
  * Drops `retainFor` when the entry is kept forever anyway, so the record does
  * not outlive everything else on it.
  */
 export function releaseRetain(runtime: StoreRuntime, key: string) {
   const record = runtime.queries.get(key)
-  if (!record?.retainFor) return
+  if (!record?.retainFor && !record?.retainUntil) return
   record.retainFor = undefined
+  record.retainUntil = undefined
   normalizeRecord(runtime, key)
 }
 
@@ -461,6 +509,7 @@ function clearRecord(runtime: StoreRuntime, key: string) {
   record.cacheLifecycle = undefined
   record.request = undefined
   record.retainFor = undefined
+  record.retainUntil = undefined
   normalizeRecord(runtime, key)
   return cacheLifecycle
 }

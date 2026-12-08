@@ -41,6 +41,7 @@ import {
 } from '../endpointDefinitions'
 import { HandledError } from '../HandledError'
 import type { UnwrapPromise } from '../tsHelpers'
+import { noop } from '../utils/noop'
 import { skipToken } from '../utils/skipToken'
 import type {
   ApiRootState,
@@ -51,6 +52,7 @@ import type {
   QueryCacheKey,
   InfiniteQueryDirection,
   InfiniteQueryKeys,
+  InfiniteQuerySubState,
 } from './apiState'
 import { QueryStatus, STATUS_UNINITIALIZED } from './apiState'
 import type {
@@ -334,6 +336,23 @@ export type UpsertQueryDataThunk<
   UnknownAction
 >
 
+export type RemoveQueryDataOptions = {
+  /**
+   * Only remove the cache entry if nothing is subscribed to it. Defaults to
+   * `false`.
+   */
+  onlyIfUnused?: boolean
+}
+
+export type RemoveQueryDataThunk<
+  Definitions extends EndpointDefinitions,
+  PartialState,
+> = <EndpointName extends AllQueryKeys<Definitions>>(
+  endpointName: EndpointName,
+  arg: QueryArgFromAnyQueryDefinition<Definitions, EndpointName>,
+  options?: RemoveQueryDataOptions,
+) => ThunkAction<boolean, PartialState, any, UnknownAction>
+
 /**
  * An object returned from dispatching a `api.util.updateQueryData` call.
  */
@@ -348,8 +367,14 @@ export type PatchCollection = {
   inversePatches: Patch[]
   /**
    * A function that will undo the cache update.
+   * With `ifUnchanged: true`, skips the undo if the cached data no longer
+   * matches the reference produced by this update. Defaults to false.
    */
-  undo: () => void
+  undo: {
+    // Preserve use as a callback, such as queryFulfilled.catch(undo).
+    (): void
+    (options?: { ifUnchanged?: boolean }): void
+  }
 }
 
 type TransformCallback = (
@@ -473,17 +498,30 @@ export function buildThunks<
   const updateQueryData: UpdateQueryDataThunk<EndpointDefinitions, State> =
     (endpointName, arg, updateRecipe, updateProvided = true) =>
     (dispatch, getState) => {
-      const endpointDefinition = api.endpoints[endpointName]
+      const select = api.endpoints[endpointName].select(arg)
 
-      const currentState = endpointDefinition.select(arg)(
+      const currentState = select(
         // Work around TS 4.1 mismatch
         getState() as ApiRootState<any, any, any>,
       )
 
+      let patchedData: unknown
       const ret: PatchCollection = {
         patches: [],
         inversePatches: [],
-        undo: () =>
+        undo: (options?: { ifUnchanged?: boolean }) => {
+          if (options?.ifUnchanged) {
+            const latestState = select(
+              getState() as ApiRootState<any, any, any>,
+            )
+            if (
+              ret.patches.length === 0 ||
+              latestState.status === STATUS_UNINITIALIZED ||
+              !Object.is(latestState.data, patchedData)
+            ) {
+              return
+            }
+          }
           dispatch(
             api.util.patchQueryData(
               endpointName,
@@ -491,23 +529,22 @@ export function buildThunks<
               ret.inversePatches,
               updateProvided,
             ),
-          ),
+          )
+        },
       }
       if (currentState.status === STATUS_UNINITIALIZED) {
         return ret
       }
-      let newValue
       if ('data' in currentState) {
         if (isDraftable(currentState.data)) {
-          const [value, patches, inversePatches] = produceWithPatches(
+          const [, patches, inversePatches] = produceWithPatches(
             currentState.data,
             updateRecipe,
           )
           ret.patches.push(...patches)
           ret.inversePatches.push(...inversePatches)
-          newValue = value
         } else {
-          newValue = updateRecipe(currentState.data)
+          const newValue = updateRecipe(currentState.data)
           ret.patches.push({ op: 'replace', path: [], value: newValue })
           ret.inversePatches.push({
             op: 'replace',
@@ -524,6 +561,8 @@ export function buildThunks<
       dispatch(
         api.util.patchQueryData(endpointName, arg, ret.patches, updateProvided),
       )
+      // Applying the patches creates a different reference than produceWithPatches.
+      patchedData = select(getState() as ApiRootState<any, any, any>).data
 
       return ret
     }
@@ -545,6 +584,30 @@ export function buildThunks<
       ) as UpsertThunkResult<Definitions, EndpointName>
 
       return res
+    }
+
+  const removeQueryData: RemoveQueryDataThunk<EndpointDefinitions, State> =
+    (endpointName, arg, { onlyIfUnused = false } = {}) =>
+    (dispatch, getState) => {
+      const queryCacheKey = serializeQueryArgs({
+        queryArgs: arg,
+        endpointDefinition: endpointDefinitions[endpointName],
+        endpointName,
+      })
+      if (!selectors.selectQueryEntry(getState(), queryCacheKey)) {
+        return false
+      }
+      if (
+        onlyIfUnused &&
+        getRuntimeForState(getState)?.queries.get(queryCacheKey)?.subscribers
+          ?.size
+      ) {
+        return false
+      }
+      // Goes through the shared removal path, which also aborts a running
+      // request and clears the removal timer
+      dispatch(api.internalActions.removeQueryResult({ queryCacheKey }))
+      return true
     }
 
   const getTransformCallbackForEndpoint = (
@@ -764,10 +827,13 @@ export function buildThunks<
         // Start by looking up the existing InfiniteData value from state,
         // falling back to an empty value if it doesn't exist yet
         const blankData = { pages: [], pageParams: [] }
-        const cachedData = selectors.selectQueryEntry(
+        const cachedEntry = selectors.selectQueryEntry(
           getState(),
           arg.queryCacheKey,
-        )?.data as InfiniteData<unknown, unknown> | undefined
+        ) as InfiniteQuerySubState<any> | undefined
+        const cachedData = cachedEntry?.data as
+          | InfiniteData<unknown, unknown>
+          | undefined
 
         // When the arg changes or the user forces a refetch,
         // we don't include the `direction` flag. This lets us distinguish
@@ -795,8 +861,10 @@ export function buildThunks<
         } else {
           // Otherwise, fetch the first page and then any remaining pages
 
-          const { initialPageParam = infiniteQueryOptions.initialPageParam } =
-            arg as InfiniteQueryThunkArg<any>
+          const initialPageParam =
+            cachedEntry?.initialPageParam !== undefined
+              ? cachedEntry.initialPageParam
+              : infiniteQueryOptions.initialPageParam
 
           // If we're doing a refetch, we should start from
           // the first page we have cached.
@@ -814,9 +882,7 @@ export function buildThunks<
             result = {
               data: (result.data as InfiniteData<unknown, unknown>).pages[0],
             } as QueryReturnValue
-          }
-
-          if (refetchCachedPages) {
+          } else if (refetchCachedPages) {
             // Fetch remaining pages
             for (let i = 1; i < totalPages; i++) {
               const param = getNextPageParam(
@@ -1120,45 +1186,60 @@ In the case of an unhandled error, no tags will be "provided" or "invalidated".`
   })
 
   const prefetch =
-    <EndpointName extends QueryKeys<Definitions>>(
+    <EndpointName extends AllQueryKeys<Definitions>>(
       endpointName: EndpointName,
       arg: any,
       options: PrefetchOptions = {},
-    ): ThunkAction<void, any, any, UnknownAction> =>
+    ): ThunkAction<Promise<void>, any, any, UnknownAction> =>
     (dispatch: ThunkDispatch<any, any, any>, getState: () => any) => {
       const force = options.force
       const maxAge = options.maxAge ?? (options.ifOlderThan || undefined)
 
-      const queryAction = (force: boolean = true) => {
+      const runQuery = (force: boolean = true): Promise<void> => {
         const options: StartQueryActionCreatorOptions = {
           forceRefetch: force,
           subscribe: false,
         }
-        return (
-          api.endpoints[endpointName] as ApiEndpointQuery<any, any>
-        ).initiate(arg, options)
+        const result = dispatch(
+          (api.endpoints[endpointName] as ApiEndpointQuery<any, any>).initiate(
+            arg,
+            options,
+          ),
+        )
+        return result.then(noop, noop)
       }
       const latestStateValue = (
         api.endpoints[endpointName] as ApiEndpointQuery<any, any>
       ).select(arg)(getState())
 
       if (force) {
-        dispatch(queryAction())
+        return runQuery()
       } else if (maxAge !== undefined) {
         const lastFulfilledTs = latestStateValue?.fulfilledTimeStamp
         if (!lastFulfilledTs) {
-          dispatch(queryAction())
-          return
+          return runQuery()
         }
         const shouldRetrigger =
           (Number(new Date()) - Number(new Date(lastFulfilledTs))) / 1000 >=
           maxAge
         if (shouldRetrigger) {
-          dispatch(queryAction())
+          return runQuery()
         }
+        const runtime = getRuntimeForState(getState)
+        const queryCacheKey = serializeQueryArgs({
+          queryArgs: arg,
+          endpointDefinition: endpointDefinitions[endpointName],
+          endpointName: endpointName as string,
+        })
+        // `outcome` exists as soon as the request is pending, before
+        // `initiate` attaches its promise, and also covers upserts
+        const running =
+          runtime &&
+          findRunningRequest(runtime, queryCacheKey, latestStateValue)
+        return running ? running.outcome.then(noop, noop) : Promise.resolve()
       } else {
         // If prefetching with no options, just let it try
-        dispatch(queryAction(false))
+        return runQuery(false)
       }
     }
 
@@ -1190,6 +1271,7 @@ In the case of an unhandled error, no tags will be "provided" or "invalidated".`
     updateQueryData,
     upsertQueryData,
     patchQueryData,
+    removeQueryData,
     buildMatchThunkActions,
   }
 }

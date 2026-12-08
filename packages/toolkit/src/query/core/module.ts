@@ -67,6 +67,7 @@ import type {
   BuildThunksApiEndpointQuery,
   PatchQueryDataThunk,
   QueryArgFromAnyQueryDefinition,
+  RemoveQueryDataThunk,
   UpdateQueryDataThunk,
   UpsertQueryDataThunk,
 } from './buildThunks'
@@ -303,17 +304,21 @@ export type ApiUtil<
    *
    * React Hooks users will most likely never need to use this directly, as the `usePrefetch` hook will dispatch this thunk internally as needed when you call the prefetching function supplied by the hook.
    *
+   * Dispatching the thunk returns a promise that resolves once the request finishes, including a request that was already running for the same cache entry. It resolves right away when no request is needed. The promise never rejects; read the cache entry to see whether the request succeeded.
+   *
+   * For an infinite query endpoint, it fetches the first page if the cache entry has no data. If it has data, a prefetch that runs refetches it the same way the endpoint normally refetches.
+   *
    * @example
    *
    * ```ts no-transpile
-   * dispatch(api.util.prefetch('getPosts', undefined, { force: true }))
+   * await dispatch(api.util.prefetch('getPosts', undefined, { force: true }))
    * ```
    */
-  prefetch<EndpointName extends QueryKeys<Definitions>>(
+  prefetch<EndpointName extends AllQueryKeys<Definitions>>(
     endpointName: EndpointName,
-    arg: QueryArgFrom<Definitions[EndpointName]>,
+    arg: QueryArgFromAnyQueryDefinition<Definitions, EndpointName>,
     options?: PrefetchOptions,
-  ): ThunkAction<void, any, any, UnknownAction>
+  ): ThunkAction<Promise<void>, any, any, UnknownAction>
   /**
    * A Redux thunk action creator that, when dispatched, creates and applies a set of JSON diff/patch objects to the current state. This immediately updates the Redux state with those changes.
    *
@@ -321,7 +326,9 @@ export type ApiUtil<
    *
    * The thunk executes _synchronously_, and returns an object containing `{patches: Patch[], inversePatches: Patch[], undo: () => void}`. The `patches` and `inversePatches` are generated using Immer's [`produceWithPatches` method](https://immerjs.github.io/immer/patches).
    *
-   * This is typically used as the first step in implementing optimistic updates. The generated `inversePatches` can be used to revert the updates by calling `dispatch(patchQueryData(endpointName, arg, inversePatches))`. Alternatively, the `undo` method can be called directly to achieve the same effect.
+   * This is typically used as the first step in implementing optimistic updates. The generated `inversePatches` can be used to revert the updates by calling `dispatch(patchQueryData(endpointName, arg, inversePatches))`. Alternatively, the `undo` method can be called directly to achieve the same effect. Pass `undo({ ifUnchanged: true })` to skip reverting if newer data has replaced the patched data.
+   *
+   * With overlapping updates, a skipped undo may leave changes from a failed mutation in the cache. Invalidate the corresponding tags on error to re-fetch the current server data.
    *
    * Note that the first two arguments (`endpointName` and `arg`) are used to determine which existing cache entry to update. If no existing cache entry is found, the `updateRecipe` callback will not run.
    *
@@ -395,6 +402,33 @@ export type ApiUtil<
   >
 
   /**
+   * A Redux thunk that removes one query cache entry. Prefer `invalidateTags`
+   * to refetch data, `resetApiState` to clear the whole cache, or a hook's
+   * `currentData` to hide data for an old argument.
+   *
+   * The thunk accepts the endpoint name, the query arg used to build the cache
+   * key, and an optional `{ onlyIfUnused }` options object. It returns `true`
+   * if an entry was removed.
+   *
+   * Removing an entry also aborts its running request and clears its removal
+   * timer. Hooks still subscribed to the entry go back to a loading state and
+   * refetch it. Promises from `initiate()` for a running request resolve with
+   * an `AbortError`, and their subscriptions are dropped. Pass
+   * `onlyIfUnused: true` to leave entries that still have subscribers alone.
+   *
+   * @example
+   *
+   * ```ts
+   * dispatch(api.util.removeQueryData('getPost', 1))
+   * dispatch(api.util.removeQueryData('getPost', 1, { onlyIfUnused: true }))
+   * ```
+   */
+  removeQueryData: RemoveQueryDataThunk<
+    Definitions,
+    ApiRootState<Definitions, string, ReducerPath>
+  >
+
+  /**
    * A Redux action creator that can be dispatched to manually reset the api state completely. This will immediately remove all existing cache entries, and all queries will be considered 'uninitialized'.
    *
    * @example
@@ -405,6 +439,26 @@ export type ApiUtil<
    */
   resetApiState: SliceActions['resetApiState']
 
+  /**
+   * A Redux action creator that writes values into several query cache entries at once, creating entries that do not exist yet.
+   *
+   * The optional second argument controls how the write interacts with requests for the same entries. All options default to `false`, which keeps the existing behavior.
+   *
+   * - `ignoreEarlierFetches`: a fetch that was in flight when the write happened still settles the entry's status, but its data is ignored.
+   * - `keepRequestState`: entries that already have a request keep their `status`, `requestId`, `error` and timestamps; only `data` changes.
+   * - `keepUnusedDataTimer`: the `keepUnusedDataFor` timer of existing entries is not restarted.
+   *
+   * @example
+   *
+   * ```ts
+   * dispatch(
+   *   api.util.upsertQueryEntries(
+   *     [{ endpointName: 'getPost', arg: post.id, value: post }],
+   *     { ignoreEarlierFetches: true, keepRequestState: true },
+   *   ),
+   * )
+   * ```
+   */
   upsertQueryEntries: UpsertEntries<Definitions>
 
   /**
@@ -671,6 +725,7 @@ export const coreModule = ({
       patchQueryData,
       updateQueryData,
       upsertQueryData,
+      removeQueryData,
       prefetch,
       buildMatchThunkActions,
     } = buildThunks({
@@ -709,6 +764,7 @@ export const coreModule = ({
       patchQueryData,
       updateQueryData,
       upsertQueryData,
+      removeQueryData,
       prefetch,
       resetApiState: sliceActions.resetApiState,
       upsertQueryEntries: sliceActions.cacheEntriesUpserted as any,

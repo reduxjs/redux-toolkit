@@ -23,6 +23,7 @@ import type {
 import {
   QueryStatus,
   createApi,
+  fakeBaseQuery,
   fetchBaseQuery,
   skipToken,
 } from '@reduxjs/toolkit/query/react'
@@ -2271,6 +2272,43 @@ describe('hooks tests', () => {
       expect(lazySubscription.result.current[1]).toBe(7)
       expect(Object.keys(lazySubscription.result.current[2])).toEqual(['reset'])
     })
+
+    test('useLazyQuery tracks a new arg that has the same number of keys as the previous one', async () => {
+      type FilterArg = { filterId?: string; address?: string }
+      const filterApi = createApi({
+        baseQuery: fakeBaseQuery(),
+        endpoints: (build) => ({
+          getItems: build.query<string, FilterArg>({
+            queryFn: async (arg) => {
+              await delay(5)
+              return { data: arg.filterId ? 'filtered' : 'all' }
+            },
+          }),
+        }),
+      })
+      const storeRef = setupApiStore(filterApi, undefined, {
+        withoutTestLifecycles: true,
+      })
+
+      const { result } = renderHook(
+        () => filterApi.endpoints.getItems.useLazyQuery(),
+        { wrapper: storeRef.wrapper },
+      )
+
+      await act(async () => {
+        await result.current[0]({ filterId: '1' })
+      })
+      expect(result.current[1].data).toBe('filtered')
+
+      act(() => {
+        result.current[0]({ address: undefined })
+      })
+      expect(result.current[1].isFetching).toBe(true)
+      expect(result.current[1].originalArgs).toEqual({ address: undefined })
+
+      await waitFor(() => expect(result.current[1].isFetching).toBe(false))
+      expect(result.current[1].data).toBe('all')
+    })
   })
 
   describe('useInfiniteQuery', () => {
@@ -3437,6 +3475,7 @@ describe('hooks tests', () => {
         originalArgs: USER_ID,
         requestId: expect.any(String),
         startedTimeStamp: expect.any(Number),
+        startedSeq: expect.any(Number),
         status: QueryStatus.pending,
       })
 
@@ -3457,6 +3496,7 @@ describe('hooks tests', () => {
         originalArgs: USER_ID,
         requestId: expect.any(String),
         startedTimeStamp: expect.any(Number),
+        startedSeq: expect.any(Number),
         status: QueryStatus.fulfilled,
       })
     })
@@ -3507,6 +3547,7 @@ describe('hooks tests', () => {
         originalArgs: USER_ID,
         requestId: expect.any(String),
         startedTimeStamp: expect.any(Number),
+        startedSeq: expect.any(Number),
         status: QueryStatus.fulfilled,
       })
 
@@ -3525,6 +3566,7 @@ describe('hooks tests', () => {
         originalArgs: USER_ID,
         requestId: expect.any(String),
         startedTimeStamp: expect.any(Number),
+        startedSeq: expect.any(Number),
         status: QueryStatus.fulfilled,
       })
     })
@@ -3578,6 +3620,7 @@ describe('hooks tests', () => {
         originalArgs: USER_ID,
         requestId: expect.any(String),
         startedTimeStamp: expect.any(Number),
+        startedSeq: expect.any(Number),
         status: QueryStatus.pending,
       })
 
@@ -3598,6 +3641,7 @@ describe('hooks tests', () => {
         originalArgs: USER_ID,
         requestId: expect.any(String),
         startedTimeStamp: expect.any(Number),
+        startedSeq: expect.any(Number),
         status: QueryStatus.fulfilled,
       })
     })
@@ -3682,6 +3726,7 @@ describe('hooks tests', () => {
         originalArgs: USER_ID,
         requestId: expect.any(String),
         startedTimeStamp: expect.any(Number),
+        startedSeq: expect.any(Number),
         status: 'pending',
       })
     })
@@ -3803,6 +3848,27 @@ describe('hooks tests', () => {
           injected.endpoints.notYet.select()(storeRef.store.getState()).data,
         ).toBe('late'),
       )
+    })
+
+    test('the prefetch callback returns a promise that resolves once the data is fetched', async () => {
+      const { result } = renderHook(
+        () => api.usePrefetch('getUser', { force: true }),
+        { wrapper: storeRef.wrapper },
+      )
+
+      let promise: Promise<void> | undefined
+      act(() => {
+        promise = result.current(11)
+      })
+      expect(promise).toBeInstanceOf(Promise)
+
+      await act(async () => {
+        await expect(promise).resolves.toBeUndefined()
+      })
+
+      expect(
+        api.endpoints.getUser.select(11)(storeRef.store.getState()).status,
+      ).toBe(QueryStatus.fulfilled)
     })
   })
 

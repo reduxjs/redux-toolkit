@@ -5,7 +5,7 @@ import { formatProdErrorMessage } from './formatProdErrorMessage'
 export * from 'redux'
 export { freeze, original } from 'immer'
 export { createNextState, current, isDraft } from './immerImports'
-export type { Draft, WritableDraft } from './draftTypes'
+export type { Draft, WritableDraft, WritableNonArrayDraft } from './draftTypes'
 export { createSelector, lruMemoize } from 'reselect'
 export { createSelectorCreator, weakMapMemoize } from './reselectImports'
 export type { Selector, OutputSelector } from 'reselect'
@@ -156,6 +156,7 @@ export type {
   ListenerMiddlewareDispatch,
   ListenerEffectAPI,
   ListenerMiddlewareInstance,
+  ListenerWaitOptions,
   CreateListenerMiddlewareOptions,
   ListenerErrorHandler,
   TypedStartListening,

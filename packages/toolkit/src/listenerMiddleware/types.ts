@@ -34,10 +34,39 @@ export type ListenerPredicate<ActionType extends Action, State> = (
   originalState: State,
 ) => action is ActionType
 
+/**
+ * Options for `listenerApi.take` and `listenerApi.condition`.
+ *
+ * @public
+ */
+export interface ListenerWaitOptions {
+  /**
+   * Maximum time to wait, in milliseconds. When it expires, `take` resolves
+   * to `null` and `condition` resolves to `false`.
+   */
+  timeout?: number | undefined
+  /**
+   * Run the predicate once right away, with the action that triggered this
+   * listener and the current state passed as both state arguments.
+   * If it matches, the call resolves immediately instead of waiting for another action.
+   *
+   * A predicate that only checks the action type can match the triggering action itself.
+   *
+   * @default false
+   */
+  checkCurrent?: boolean | undefined
+}
+
 /** @public */
 export interface ConditionFunction<State> {
-  (predicate: AnyListenerPredicate<State>, timeout?: number): Promise<boolean>
-  (predicate: () => boolean, timeout?: number): Promise<boolean>
+  (
+    predicate: AnyListenerPredicate<State>,
+    timeoutOrOptions?: number | ListenerWaitOptions,
+  ): Promise<boolean>
+  (
+    predicate: () => boolean,
+    timeoutOrOptions?: number | ListenerWaitOptions,
+  ): Promise<boolean>
 }
 
 /** @internal */
@@ -133,7 +162,17 @@ export type TaskResult<Value> =
 export interface ForkedTask<T> {
   /**
    * A promise that resolves when the task is either completed or cancelled or rejects
-   * if parent listener execution is cancelled or completed.
+   * if parent listener execution is cancelled or completed while the task is still running.
+   *
+   * If the task's parent stops while the task is still running, the task is cancelled
+   * and `result` rejects with a `TaskAbortError`. The error code says why the parent stopped:
+   * - `'listener-completed'`: the parent listener returned
+   * - `'listener-cancelled'`: the parent listener was cancelled
+   * - `'task-completed'` / `'task-cancelled'`: for a task started with `forkApi.fork()`,
+   *   the task that forked it finished or was cancelled
+   *
+   * To get the task's value, either await `result` inside the parent before it returns,
+   * or fork with `autoJoin: true` so the parent waits for the task to settle.
    *
    * ### Example
    * ```ts
@@ -157,6 +196,9 @@ export interface ForkOptions {
   /**
    * If true, causes the parent task to not be marked as complete until
    * all autoJoined forks have completed or failed.
+   *
+   * Errors thrown by an autoJoined fork (other than cancellation) are also
+   * passed to `onError` with `raisedBy: 'fork'`.
    */
   autoJoin: boolean
 }
@@ -207,6 +249,8 @@ export interface ListenerEffectAPI<
    * rejects if the listener has been cancelled or is completed.
    *
    * The return value is `true` if the predicate succeeds or `false` if a timeout is provided and expires first.
+   * With `checkCurrent: true`, first checks the triggering action and current state,
+   * passing the current state as both state arguments.
    *
    * ### Example
    *
@@ -233,7 +277,9 @@ export interface ListenerEffectAPI<
    *
    * The return value is the `[action, currentState, previousState]` combination that the predicate saw as arguments.
    *
-   * The promise resolves to null if a timeout is provided and expires first,
+   * The promise resolves to null if a timeout is provided and expires first.
+   * With `checkCurrent: true`, first checks the triggering action and current state,
+   * passing the current state as both state arguments.
    *
    * ### Example
    *
@@ -311,12 +357,13 @@ export type ListenerEffect<
 export interface ListenerErrorInfo {
   /**
    * Which function has generated the exception.
+   * `'fork'` means a child task started with `autoJoin: true` failed.
    */
-  raisedBy: 'effect' | 'predicate'
+  raisedBy: 'effect' | 'predicate' | 'fork'
 }
 
 /**
- * Gets notified with synchronous and asynchronous errors raised by `listeners` or `predicates`.
+ * Gets notified with errors raised by listeners, autoJoined tasks, or predicates.
  * @param error The thrown error.
  * @param errorInfo Additional information regarding the thrown error.
  * @public
@@ -329,7 +376,7 @@ export interface ListenerErrorHandler {
 export interface CreateListenerMiddlewareOptions<ExtraArgument = unknown> {
   extra?: ExtraArgument
   /**
-   * Receives synchronous errors that are raised by `listener` and `listenerOption.predicate`.
+   * Receives errors raised by listeners, autoJoined tasks, and `listenerOption.predicate`.
    */
   onError?: ListenerErrorHandler
 }
@@ -412,11 +459,15 @@ export interface TakePattern<State> {
   ): TakePatternOutputWithoutTimeout<State, Predicate>
   <Predicate extends AnyListenerPredicate<State>>(
     predicate: Predicate,
+    options: ListenerWaitOptions & { timeout?: undefined },
+  ): TakePatternOutputWithoutTimeout<State, Predicate>
+  <Predicate extends AnyListenerPredicate<State>>(
+    predicate: Predicate,
     timeout: number,
   ): TakePatternOutputWithTimeout<State, Predicate>
   <Predicate extends AnyListenerPredicate<State>>(
     predicate: Predicate,
-    timeout?: number | undefined,
+    timeoutOrOptions?: number | ListenerWaitOptions | undefined,
   ): TakePatternOutputWithTimeout<State, Predicate>
 }
 

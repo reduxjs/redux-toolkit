@@ -32,6 +32,7 @@ import type {
   ListenerErrorInfo,
   ListenerMiddleware,
   ListenerMiddlewareInstance,
+  ListenerWaitOptions,
   TakePattern,
   TaskResult,
   TypedAddListener,
@@ -59,6 +60,7 @@ export type {
   ListenerMiddleware,
   ListenerMiddlewareDispatch,
   ListenerMiddlewareInstance,
+  ListenerWaitOptions,
   SyncTaskExecutor,
   TaskCancelled,
   TaskRejected,
@@ -95,6 +97,7 @@ const createFork = (
   parentAbortSignal: AbortSignal,
   parentBlockingPromises: Set<Promise<unknown>>,
   api: MiddlewareAPI,
+  onError: ListenerErrorHandler,
 ): ForkedTaskAPI['fork'] => {
   return <T>(
     taskExecutor: ForkedTaskExecutor<T>,
@@ -121,7 +124,7 @@ const createFork = (
             pause: createPause(signal),
             delay: createDelay(signal),
             signal,
-            fork: createFork(signal, childBlockingPromises, api),
+            fork: createFork(signal, childBlockingPromises, api, onError),
           })) as T
         } finally {
           await joinAll(childBlockingPromises)
@@ -135,17 +138,43 @@ const createFork = (
       },
     )
 
+    // Rejects only if the parent finishes or is cancelled while the task is
+    // still running. This `then` is registered before the autoJoin one, so a
+    // settled task's outcome is kept even though settling lets the parent finish.
+    let unlistenParentAbort = noop
+    const exposedResult = catchRejection(
+      new Promise<TaskResult<T>>((resolve, reject) => {
+        const rejectWithParentReason = () =>
+          reject(new TaskAbortError(parentAbortSignal.reason))
+        if (parentAbortSignal.aborted) {
+          rejectWithParentReason()
+          return
+        }
+        unlistenParentAbort = addAbortSignalListener(
+          parentAbortSignal,
+          rejectWithParentReason,
+        )
+        result.then(resolve)
+      }).finally(() => {
+        unlistenParentAbort()
+        unlistenParentAbort = noop
+      }),
+    )
+
     if (opts?.autoJoin) {
       // Drop each promise once it settles, so long-running tasks that fork
       // repeatedly don't keep every finished result alive.
-      const blocking = result.then(() => {
+      const blocking = result.then((output) => {
         parentBlockingPromises.delete(blocking)
+        if (output.status === 'rejected') {
+          safelyNotifyError(onError, output.error, { raisedBy: 'fork' })
+        }
       })
       parentBlockingPromises.add(blocking)
     }
 
     return {
-      result: createPause<TaskResult<T>>(parentAbortSignal)(result),
+      result: exposedResult,
       cancel() {
         childAbortController.abort(taskCancelled)
       },
@@ -156,6 +185,8 @@ const createFork = (
 const createTakePattern = <S>(
   startListening: AddListenerOverloads<UnsubscribeListener, S, Dispatch>,
   signal: AbortSignal,
+  action: UnknownAction,
+  getState: () => S,
 ): TakePattern<S> => {
   /**
    * A function that takes a ListenerPredicate and an optional timeout,
@@ -166,14 +197,26 @@ const createTakePattern = <S>(
    */
   const take = async <P extends AnyListenerPredicate<S>>(
     predicate: P,
-    timeout: number | undefined,
+    timeoutOrOptions: number | ListenerWaitOptions | undefined,
   ) => {
     validateActive(signal)
+    const { timeout, checkCurrent = false } =
+      typeof timeoutOrOptions === 'number'
+        ? { timeout: timeoutOrOptions }
+        : (timeoutOrOptions ?? {})
 
     // Placeholder unsubscribe function until the listener is added
     let unsubscribe: UnsubscribeListener = noop
 
     const tuplePromise = new Promise<[Action, S, S]>((resolve, reject) => {
+      if (checkCurrent) {
+        const state = getState()
+        if (predicate(action, state, state)) {
+          resolve([action, state, state])
+          return
+        }
+      }
+
       // Inside the Promise, we synchronously add the listener.
       let stopListening = startListening({
         predicate: predicate as any,
@@ -217,8 +260,10 @@ const createTakePattern = <S>(
     }
   }
 
-  return ((predicate: AnyListenerPredicate<S>, timeout: number | undefined) =>
-    catchRejection(take(predicate, timeout))) as TakePattern<S>
+  return ((
+    predicate: AnyListenerPredicate<S>,
+    timeoutOrOptions: number | ListenerWaitOptions | undefined,
+  ) => catchRejection(take(predicate, timeoutOrOptions))) as TakePattern<S>
 }
 
 const getListenerEntryPropsFrom = (options: FallbackAddListenerOptions) => {
@@ -299,11 +344,11 @@ const unsubscribeEntry = (
  * @param errorHandler
  * @param errorToNotify
  */
-const safelyNotifyError = (
+function safelyNotifyError(
   errorHandler: ListenerErrorHandler,
   errorToNotify: unknown,
   errorInfo: ListenerErrorInfo,
-): void => {
+): void {
   try {
     errorHandler(errorToNotify, errorInfo)
   } catch (errorHandlerError) {
@@ -442,7 +487,7 @@ export const createListenerMiddleware = <
 
   const notifyListener = async (
     entry: ListenerEntry<unknown, Dispatch<UnknownAction>>,
-    action: unknown,
+    action: UnknownAction,
     api: MiddlewareAPI,
     getOriginalState: () => StateType,
   ) => {
@@ -451,6 +496,8 @@ export const createListenerMiddleware = <
     const take = createTakePattern(
       startListening as AddListenerOverloads<any>,
       signal,
+      action,
+      api.getState,
     )
     const autoJoinPromises = new Set<Promise<unknown>>()
 
@@ -462,14 +509,16 @@ export const createListenerMiddleware = <
         // Use assign() rather than ... to avoid extra helper functions added to bundle
         assign({}, api, {
           getOriginalState,
-          condition: (predicate: AnyListenerPredicate<any>, timeout?: number) =>
-            take(predicate, timeout).then(Boolean),
+          condition: (
+            predicate: AnyListenerPredicate<any>,
+            timeoutOrOptions?: number | ListenerWaitOptions,
+          ) => take(predicate, timeoutOrOptions).then(Boolean),
           take,
           delay: createDelay(signal),
           pause: createPause<any>(signal),
           extra,
           signal,
-          fork: createFork(signal, autoJoinPromises, api),
+          fork: createFork(signal, autoJoinPromises, api, onError),
           unsubscribe: entry.unsubscribe,
           subscribe: () => {
             addToListenerMap(entry)
