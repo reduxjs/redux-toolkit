@@ -65,7 +65,7 @@ npx @rtk-query/codegen-openapi openapi-config.ts
 :::note
 Relative paths in the config are resolved against the **config file's own directory**, not the directory you run the command from. The CLI changes into that directory before generating.
 
-The config file may be `.js`, `.cjs`, `.mjs`, `.ts`, `.cts`, `.mts`, `.jsx`, `.tsx` or `.json`. A TypeScript config requires `esbuild` + `esbuild-runner`, `typescript` + `ts-node`, or `tsx` to be installed. The CLI looks for that loader from the current working directory or from its own install location, before it changes directories. Run the command from the project that contains the config, or install the loader where the CLI can find it.
+The config file may be `.js`, `.cjs`, `.mjs`, `.ts`, `.cts`, `.mts`, `.jsx`, `.tsx` or `.json`. A TypeScript config requires `esbuild` + `esbuild-runner`, `typescript` + `ts-node`, or `tsx` to be installed, unless your Node version is 22.18+ or 23.6+ where Node can strip types itself. That only works for erasable TypeScript syntax though, so configs using enums or namespaces still need a loader. The CLI looks for that loader from the current working directory or from its own install location, before it changes directories. Run the command from the project that contains the config, or install the loader where the CLI can find it.
 :::
 
 #### Generating tags
