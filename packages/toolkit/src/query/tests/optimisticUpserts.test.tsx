@@ -651,9 +651,21 @@ describe('upsertQueryData failures', () => {
     )
 
     expect(errorSpy).toHaveBeenCalled()
-    const entry = select(store.getState())
+    let entry = select(store.getState())
     expect(entry.status).toBe('fulfilled')
     expect(entry.data).toEqual({ id: 2 })
+
+    await store.dispatch(
+      schemaApi.util.upsertQueryData(
+        'getThing',
+        2,
+        Promise.resolve({ id: 20 }),
+      ),
+    )
+
+    entry = select(store.getState())
+    expect(entry.status).toBe('fulfilled')
+    expect(entry.data).toEqual({ id: 20 })
 
     errorSpy.mockRestore()
   })
@@ -728,9 +740,11 @@ describe('upsertQueryData with a promise', () => {
       await delay(serverDelay)
       return { data: id }
     },
+    tagTypes: ['Thing'],
     endpoints: (build) => ({
       getThing: build.query<Thing, number>({
         query: (id) => id,
+        providesTags: ['Thing'],
         transformResponse,
         transformErrorResponse,
         keepUnusedDataFor: 0.01,
@@ -818,9 +832,14 @@ describe('upsertQueryData with a promise', () => {
     expect(getRunning(1)).toBeUndefined()
   })
 
-  test.each([undefined, null, 0, ''])(
+  test.each([
+    [undefined, { message: 'Rejected' }],
+    [null, { message: 'Rejected' }],
+    [0, 0],
+    ['', ''],
+  ])(
     'a promise rejected with %j writes an error entry',
-    async (reason) => {
+    async (reason, storedError) => {
       const { store } = promiseStoreRef
 
       const result = await store.dispatch(
@@ -829,6 +848,7 @@ describe('upsertQueryData with a promise', () => {
 
       expect(result.status).toBe('rejected')
       expect(result.isError).toBe(true)
+      expect(result.error).toEqual(storedError)
       expect(result.data).toBeUndefined()
       expect(promiseApi.endpoints.getThing.select(1)(store.getState())).toEqual(
         result,
@@ -877,6 +897,89 @@ describe('upsertQueryData with a promise', () => {
     expect(
       promiseApi.endpoints.getThing.select(1)(store.getState()).status,
     ).toBe('uninitialized')
+  })
+
+  test('removing the entry settles a promise upsert that started during a fetch', async () => {
+    const { store } = promiseStoreRef
+    const select = promiseApi.endpoints.getThing.select(1)
+    const value = deferred<Thing>()
+    serverDelay = 20
+
+    const fetch = store.dispatch(promiseApi.endpoints.getThing.initiate(1))
+    const upsert = store.dispatch(
+      promiseApi.util.upsertQueryData('getThing', 1, value.promise),
+    )
+    expect(getRunning(1)?.requestId).toBe(fetch.requestId)
+
+    store.dispatch(promiseApi.util.removeQueryData('getThing', 1))
+    const result = await upsert
+    expect(result.error).toEqual({ name: 'AbortError', message: 'removed' })
+    fetch.unsubscribe()
+
+    serverDelay = 0
+    const refetch = store.dispatch(promiseApi.endpoints.getThing.initiate(1))
+    await refetch
+    expect(select(store.getState()).data).toEqual({
+      id: 1,
+      label: 'from server',
+    })
+
+    value.resolve({ id: 1, label: 'late' })
+    await delay(1)
+    expect(select(store.getState()).data).toEqual({
+      id: 1,
+      label: 'from server',
+    })
+    refetch.unsubscribe()
+  })
+
+  test('a promise over an existing entry does not hold back invalidation', async () => {
+    const { store } = promiseStoreRef
+    const value = deferred<Thing>()
+
+    const subscription = store.dispatch(
+      promiseApi.endpoints.getThing.initiate(1),
+    )
+    await subscription
+
+    const upsert = store.dispatch(
+      promiseApi.util.upsertQueryData('getThing', 1, value.promise),
+    )
+    store.dispatch(promiseApi.util.invalidateTags(['Thing']))
+
+    const refetch = getRunning(1)
+    expect(refetch).toBeDefined()
+    expect(refetch?.requestId).not.toBe(upsert.requestId)
+    expect(refetch?.requestId).not.toBe(subscription.requestId)
+    expect((await refetch)?.status).toBe('fulfilled')
+
+    value.resolve({ id: 1, label: 'upserted' })
+    await upsert
+    subscription.unsubscribe()
+  })
+
+  test('a promise that creates an entry holds back invalidation until it settles', async () => {
+    const { store } = promiseStoreRef
+    const value = deferred<Thing>()
+
+    const subscription = store.dispatch(
+      promiseApi.endpoints.getThing.initiate(1),
+    )
+    await subscription
+
+    const upsert = store.dispatch(
+      promiseApi.util.upsertQueryData('getThing', 2, value.promise),
+    )
+    store.dispatch(promiseApi.util.invalidateTags(['Thing']))
+    expect(getRunning(1)).toBeUndefined()
+
+    value.resolve({ id: 2, label: 'upserted' })
+    await upsert
+    const refetch = getRunning(1)
+    expect(refetch).toBeDefined()
+    expect(refetch?.requestId).not.toBe(subscription.requestId)
+    expect((await refetch)?.status).toBe('fulfilled')
+    subscription.unsubscribe()
   })
 
   test('a promise over a fulfilled entry keeps the old data until it resolves', async () => {

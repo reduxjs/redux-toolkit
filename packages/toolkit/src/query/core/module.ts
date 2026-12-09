@@ -354,7 +354,7 @@ export type ApiUtil<
    *
    * The thunk executes _asynchronously_, and returns a promise that resolves when the store has been updated.
    *
-   * The data may also be a promise. The cache entry stays pending until it settles. A resolved value is written as the entry's data. A rejection is written as the entry's `error`, as is, without `transformErrorResponse`.
+   * The data may also be a promise. A resolved value is written as the entry's data. If the upsert creates the cache entry, the entry stays pending until the promise settles, and a rejection is written as the entry's `error`, as is, without `transformErrorResponse`. An existing entry keeps its status and data while the promise is pending, and stays unchanged if it rejects.
    *
    * If dispatched while an actual request is in progress, both the upsert and request will be handled as soon as they resolve, resulting in a "last result wins" update behavior.
    *

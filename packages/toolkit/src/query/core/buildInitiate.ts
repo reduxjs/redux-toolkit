@@ -614,7 +614,7 @@ You must add the middleware for RTK-Query to function correctly!`,
 
         const statePromise: AnyActionCreatorResult = Object.assign(
           (forceQueryFn && !ownRequest
-            ? // an upsertQueryData that runs alongside another request
+            ? // an upsertQueryData in a store without the middleware
               // -> resolve once its own data has been written
               thunkResult.then(selectFromState)
             : request

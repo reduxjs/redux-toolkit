@@ -263,9 +263,10 @@ export function normalizeRecord(runtime: StoreRuntime, key: string) {
 }
 
 /**
- * Registers a request on `pending`. A forced `upsertQueryData` request only
- * registers when the key has no running request, because it does not replace
- * the running request's entry.
+ * Registers a request on `pending`. A forced `upsertQueryData` request that
+ * starts while the key has a running request does not replace it on the
+ * record, because it does not replace that request's entry. It is still
+ * tracked, so removing the entry settles and aborts it.
  */
 export function startRequest(
   runtime: StoreRuntime,
@@ -275,7 +276,7 @@ export function startRequest(
   direction?: InfiniteQueryDirection,
 ) {
   const record = ensureRecord(runtime, key)
-  if (isUpsert && record.request) return
+  const joinsRunningRequest = isUpsert && !!record.request
   let settle!: (outcome: RequestOutcome) => void
   const outcome = new Promise<RequestOutcome>((resolve) => {
     settle = resolve
@@ -289,10 +290,10 @@ export function startRequest(
     direction,
     outcome,
     settle,
-    promise: record.request?.promise,
+    promise: joinsRunningRequest ? undefined : record.request?.promise,
   }
   runtime.requests.set(requestId, request)
-  record.request = request
+  if (!joinsRunningRequest) record.request = request
 }
 
 /** Returns the request `initiate` started, if it is still running. */

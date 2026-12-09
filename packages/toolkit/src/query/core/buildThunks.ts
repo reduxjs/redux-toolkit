@@ -228,11 +228,15 @@ function defaultTransformResponse(baseQueryReturnValue: unknown) {
 }
 
 function isThenable<T>(value: MaybePromise<T>): value is PromiseLike<T> {
-  return (
-    !!value &&
-    (typeof value === 'object' || typeof value === 'function') &&
-    typeof (value as PromiseLike<T>).then === 'function'
-  )
+  if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
+    return false
+  }
+  try {
+    return typeof (value as PromiseLike<T>).then === 'function'
+  } catch {
+    // `Promise.resolve` reads `then` again and rejects with the same error
+    return true
+  }
 }
 
 export type MaybeDrafted<T> = T | Draft<T>
@@ -578,6 +582,14 @@ export function buildThunks<
   const upsertQueryData: UpsertQueryDataThunk<Definitions, State> =
     (endpointName, arg, value) => (dispatch) => {
       type EndpointName = typeof endpointName
+      // Handled right away, so a rejection is not reported as unhandled when
+      // the request fails before it reads the value
+      const settled = isThenable(value)
+        ? Promise.resolve(value).then(
+            (data) => ({ data }),
+            (error: unknown) => new HandledError(error),
+          )
+        : undefined
       const res = dispatch(
         (
           api.endpoints[endpointName] as ApiEndpointQuery<
@@ -587,15 +599,13 @@ export function buildThunks<
         ).initiate(arg, {
           subscribe: false,
           forceRefetch: true,
-          [forceQueryFnSymbol]: () =>
-            isThenable(value)
-              ? Promise.resolve(value).then(
-                  (data) => ({ data }),
-                  (error: unknown) => {
-                    throw new HandledError(error)
-                  },
-                )
-              : { data: value },
+          [forceQueryFnSymbol]: settled
+            ? async () => {
+                const result = await settled
+                if (result instanceof HandledError) throw result
+                return result
+              }
+            : () => ({ data: value }),
         }),
       ) as UpsertThunkResult<Definitions, EndpointName>
 
@@ -970,7 +980,11 @@ export function buildThunks<
             )
           }
 
-          if (metaSchema && !shouldSkip(skipSchemaValidation, 'meta')) {
+          if (
+            metaSchema &&
+            !forceQueryFn &&
+            !shouldSkip(skipSchemaValidation, 'meta')
+          ) {
             meta = await parseWithSchema(metaSchema, meta, 'metaSchema', meta)
           }
           let transformedErrorResponse = await transformErrorResponse(

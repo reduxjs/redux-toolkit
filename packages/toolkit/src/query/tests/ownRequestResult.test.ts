@@ -276,8 +276,9 @@ describe('initiate() resolves with its own request result', () => {
       isError: true,
       error: { name: 'AbortError', message: 'removed' },
     })
-    await expect(upsert).resolves.not.toMatchObject({
-      error: { name: 'AbortError' },
+    await expect(upsert).resolves.toMatchObject({
+      isError: true,
+      error: { name: 'AbortError', message: 'removed' },
     })
     gate.resolveOldest()
     await settle()
