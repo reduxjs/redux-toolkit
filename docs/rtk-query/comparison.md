@@ -89,7 +89,7 @@ This comparison table strives to be as accurate and as unbiased as possible. If 
 | **Manual cache manipulation**          | yes                                     | yes                      | yes                                                                                 | yes                                                                                                         |
 | **Platforms**                          | hooks for React, everywhere Redux works | hooks for React          | various                                                                             | various                                                                                                     |
 
-[react-query]: https://react-query.tanstack.com/
+[react-query]: https://tanstack.com/query/latest
 [apollo]: https://www.apollographql.com/
 [urql]: https://formidable.com/open-source/urql/
 
