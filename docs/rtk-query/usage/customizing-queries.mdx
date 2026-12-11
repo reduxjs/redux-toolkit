@@ -287,7 +287,7 @@ import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query'
 import { userAPI, User } from './userAPI'
 
 const api = createApi({
-  baseQuery: fetchBaseQuery({ url: '/' }),
+  baseQuery: fetchBaseQuery({ baseUrl: '/' }),
   endpoints: (build) => ({
     // normal HTTP endpoint using fetchBaseQuery
     getPosts: build.query<PostsResponse, void>({
@@ -298,7 +298,7 @@ const api = createApi({
     getUser: build.query<User, string>({
       queryFn: async (userId: string) => {
         try {
-          const user = await userApi.getUserById(userId)
+          const user = await userAPI.getUserById(userId)
           // Return the result in an object with a `data` field
           return { data: user }
         } catch (error) {
