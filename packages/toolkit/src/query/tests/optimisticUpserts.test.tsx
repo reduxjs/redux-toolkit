@@ -830,6 +830,12 @@ describe('upsertQueryData with a promise', () => {
     expect(entry.data).toBeUndefined()
     expect(transformErrorResponse).not.toHaveBeenCalled()
     expect(getRunning(1)).toBeUndefined()
+
+    expect(store.getState().api.provided.keys).toEqual({
+      'getThing(1)': [{ type: 'Thing' }],
+    })
+    store.dispatch(promiseApi.util.invalidateTags(['Thing']))
+    expect(select(store.getState()).status).toBe('uninitialized')
   })
 
   test.each([

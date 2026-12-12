@@ -746,10 +746,6 @@ export function buildSlice({
         .addMatcher(
           isAnyOf(isFulfilled(queryThunk), isRejectedWithValue(queryThunk)),
           (draft, action) => {
-            // A failed upsert does not change the entry's data, so it keeps its tags
-            if (isRejectedWithValue(action) && isUpsertQuery(action.meta.arg)) {
-              return
-            }
             writeProvidedTagsForQueries(draft, [action])
           },
         )
@@ -929,15 +925,18 @@ export function buildSlice({
     )
     // An ignored request's result was not written, so the tags provided by
     // the current data stay in place, whether it fulfilled or rejected.
-    if (
-      state?.provided &&
-      isQueryResult(action) &&
-      isIgnoredRequest(
-        state.queries?.[action.meta.arg.queryCacheKey],
-        action.meta.seq,
-      )
-    ) {
-      return { ...nextState, provided: state.provided }
+    // A failed upsert over an existing entry leaves that entry unchanged, so
+    // it keeps its tags too.
+    if (state?.provided && isQueryResult(action)) {
+      const entry = state.queries?.[action.meta.arg.queryCacheKey]
+      if (
+        isIgnoredRequest(entry, action.meta.seq) ||
+        (isRejectedWithValue(action) &&
+          isUpsertQuery(action.meta.arg) &&
+          entry?.requestId !== action.meta.requestId)
+      ) {
+        return { ...nextState, provided: state.provided }
+      }
     }
     return nextState
   }
