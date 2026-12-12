@@ -53,14 +53,14 @@ export async function generateEndpoints(options: GenerationOptions): Promise<str
   const sourceCode = await enforceOazapftsTsVersion(async () => {
     return generateApi(schemaAbsPath, options);
   });
-  const { outputFile, prettierConfigFile } = options;
+  const { outputFile, prettierConfigFile, banner } = options;
+  const formatted = await prettify(outputFile ?? null, sourceCode, prettierConfigFile);
+  // Prepend after formatting so the banner is preserved exactly as provided.
+  const output = banner ? `${banner}\n${formatted}` : formatted;
   if (outputFile) {
-    fs.writeFileSync(
-      path.resolve(process.cwd(), outputFile),
-      await prettify(outputFile, sourceCode, prettierConfigFile)
-    );
+    fs.writeFileSync(path.resolve(process.cwd(), outputFile), output);
   } else {
-    return await prettify(null, sourceCode, prettierConfigFile);
+    return output;
   }
 }
 
