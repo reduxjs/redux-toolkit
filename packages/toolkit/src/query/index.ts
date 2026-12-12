@@ -88,6 +88,7 @@ export type {
   InfiniteData,
   InfiniteQueryActionCreatorResult,
   InfiniteQueryConfigOptions,
+  InfiniteQueryRefetchBehavior,
   InfiniteQueryResultSelectorResult,
   InfiniteQuerySubState,
   Patch,
