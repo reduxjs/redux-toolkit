@@ -235,24 +235,35 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
         sortedEntities.push(entity)
       }
     }
-    const wasPreviouslyEmpty = sortedEntities.length === 0
-
-    // Insert/overwrite all new/updated
     for (const item of addedItems) {
       stateEntities[selectId(item)] = item
-
-      if (!wasPreviouslyEmpty) {
-        // Binary search insertion generally requires fewer comparisons
-        insert(sortedEntities, item, comparer)
-      }
     }
 
-    if (wasPreviouslyEmpty) {
-      // All we have is the incoming values, sort them
+    if (!sortedEntities.length) {
       sortedEntities = addedItems.slice().sort(comparer)
     } else if (appliedUpdates) {
-      // We should have a _mostly_-sorted array already
       sortedEntities.sort(comparer)
+    } else if (addedItems.length <= 16) {
+      // Keep binary insertion for small batches to avoid a full merge.
+      for (const item of addedItems) {
+        insert(sortedEntities, item, comparer)
+      }
+    } else {
+      const incoming = addedItems.slice().sort(comparer)
+      const merged: T[] = []
+      let index = 0
+      for (const item of incoming) {
+        // Existing entities come first on ties, just like insert().
+        while (
+          index < sortedEntities.length &&
+          comparer(item, sortedEntities[index]) >= 0
+        ) {
+          merged.push(sortedEntities[index++])
+        }
+        merged.push(item)
+      }
+      while (index < sortedEntities.length) merged.push(sortedEntities[index++])
+      sortedEntities = merged
     }
 
     const newSortedIds = sortedEntities.map(selectId)

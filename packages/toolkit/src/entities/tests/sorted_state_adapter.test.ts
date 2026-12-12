@@ -47,6 +47,21 @@ describe('Sorted State Adapter', () => {
     state = { ids: [], entities: {} }
   })
 
+  it('keeps existing and incoming ties in order when adding a batch', () => {
+    const existing = { ...TheHobbit, id: 'original' }
+    const initial = adapter.addOne(state, existing)
+    const tied = Array.from({ length: 20 }, (_, i) => ({
+      ...existing,
+      id: 'book-' + i,
+    }))
+    const next = adapter.addMany(initial, [
+      ...tied,
+      { ...existing, id: 'earlier', title: 'A' },
+    ])
+    expect(next.ids).toEqual(['earlier', 'original', ...tied.map((b) => b.id)])
+    expect(initial.ids).toEqual(['original'])
+  })
+
   it('should let you add one entity to the state', () => {
     const withOneEntity = adapter.addOne(state, TheGreatGatsby)
 
