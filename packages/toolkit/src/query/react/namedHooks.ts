@@ -10,6 +10,8 @@ import type {
   UseLazyQuery,
   UseMutation,
   UseQuery,
+  UseSuspenseInfiniteQuery,
+  UseSuspenseQuery,
 } from './buildHooks'
 
 type QueryHookNames<Definitions extends EndpointDefinitions> = {
@@ -38,6 +40,26 @@ type InfiniteQueryHookNames<Definitions extends EndpointDefinitions> = {
   >
 }
 
+type SuspenseQueryHookNames<Definitions extends EndpointDefinitions> = {
+  [
+    K in keyof Definitions as Definitions[K]['type'] extends DefinitionType.query
+      ? `useSuspense${Capitalize<K & string>}Query`
+      : never
+  ]: UseSuspenseQuery<
+    Extract<Definitions[K], QueryDefinition<any, any, any, any>>
+  >
+}
+
+type SuspenseInfiniteQueryHookNames<Definitions extends EndpointDefinitions> = {
+  [
+    K in keyof Definitions as Definitions[K]['type'] extends DefinitionType.infinitequery
+      ? `useSuspense${Capitalize<K & string>}InfiniteQuery`
+      : never
+  ]: UseSuspenseInfiniteQuery<
+    Extract<Definitions[K], InfiniteQueryDefinition<any, any, any, any, any>>
+  >
+}
+
 type MutationHookNames<Definitions extends EndpointDefinitions> = {
   [
     K in keyof Definitions as Definitions[K]['type'] extends DefinitionType.mutation
@@ -52,4 +74,6 @@ export type HooksWithUniqueNames<Definitions extends EndpointDefinitions> =
   QueryHookNames<Definitions> &
     LazyQueryHookNames<Definitions> &
     InfiniteQueryHookNames<Definitions> &
-    MutationHookNames<Definitions>
+    MutationHookNames<Definitions> &
+    SuspenseQueryHookNames<Definitions> &
+    SuspenseInfiniteQueryHookNames<Definitions>
