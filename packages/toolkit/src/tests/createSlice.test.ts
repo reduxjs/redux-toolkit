@@ -349,6 +349,55 @@ describe('createSlice', () => {
 
       // for further tests, see the test of createReducer that goes way more into depth on this
     })
+
+    describe('builder callback for respondTo', () => {
+      const increment = createAction<number, 'increment'>('increment')
+      const reset = createAction('reset')
+
+      test('handles cases, matchers and a default case', () => {
+        const slice = createSlice({
+          name: 'counter',
+          initialState: 0,
+          reducers: {},
+          respondTo: (builder) =>
+            builder
+              .addCase(increment, (state, action) => state + action.payload)
+              .addMatcher(reset.match, () => 0)
+              .addDefaultCase((state) => state - 1),
+        })
+        expect(slice.reducer(0, increment(5))).toBe(5)
+        expect(slice.reducer(5, reset())).toBe(0)
+        expect(slice.reducer(5, { type: 'unrelated' })).toBe(4)
+      })
+
+      test('gives `reducers` precedence for the same action type, like `extraReducers`', () => {
+        const slice = createSlice({
+          name: 'counter',
+          initialState: 0,
+          reducers: {
+            increment: (state) => state + 1,
+          },
+          respondTo: (builder) =>
+            builder.addCase('counter/increment', (state) => state + 100),
+        })
+        expect(slice.reducer(0, slice.actions.increment())).toBe(1)
+      })
+
+      test('throws if both `respondTo` and `extraReducers` are passed', () => {
+        const slice = createSlice({
+          name: 'counter',
+          initialState: 0,
+          reducers: {},
+          respondTo: (builder) => builder.addCase(increment, (state) => state),
+          extraReducers: (builder) => builder.addCase(reset, (state) => state),
+        })
+        expect(() =>
+          slice.reducer(undefined, { type: 'unrelated' }),
+        ).toThrowErrorMatchingInlineSnapshot(
+          `[Error: \`createSlice\` received both \`respondTo\` and \`extraReducers\`. \`extraReducers\` is a deprecated alias for \`respondTo\`, so pass only \`respondTo\`.]`,
+        )
+      })
+    })
   })
 
   describe('behavior with enhanced case reducers', () => {
