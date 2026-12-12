@@ -23,7 +23,7 @@ A Suspense hook works like `useQuery`, with two differences:
 
 Because of this, `data` is always defined in the result, and you don't need to check `isLoading` or `isError` in the component.
 
-```tsx title="Using a Suspense query hook"
+```tsx no-transpile title="Using a Suspense query hook"
 import { Suspense } from 'react'
 import { useSuspenseGetPostQuery } from './services/posts'
 
@@ -69,7 +69,7 @@ If an error happens during a background refetch and data is already cached, the 
 
 The failed cache entry keeps its error. If an error boundary resets and renders the component again, the hook would find the same error and throw it again. To retry, dispatch `api.util.resetQueryError(endpointName, arg)` from the boundary's reset handler. It starts a new request for that entry, so the hook suspends on that request instead of throwing.
 
-```tsx title="Retrying from an error boundary"
+```tsx no-transpile title="Retrying from an error boundary"
 import { Suspense } from 'react'
 import { ErrorBoundary } from 'react-error-boundary'
 import { useDispatch } from 'react-redux'
@@ -105,7 +105,7 @@ To keep the old content on screen while the new arg loads, use one of these:
 - Pass `deferArg: true`. The hook reads the arg through `useDeferredValue`, so an arg change outside a transition still keeps the old content until the new data is ready. Use this when you don't control where the arg changes, such as an arg read from a router or a text input.
 - Pass `suspendOn: 'data'`. The hook does not suspend for the new arg. It returns the previous arg's `data` while the new arg loads, with `isFetching: true` and `currentData: undefined`, like `useQuery` does.
 
-```tsx title="Keeping old content during an arg change"
+```tsx no-transpile title="Keeping old content during an arg change"
 function SearchResults({ query }: { query: string }) {
   // highlight-next-line
   const { data } = useSuspenseSearchQuery(query, { deferArg: true })
@@ -117,7 +117,7 @@ function SearchResults({ query }: { query: string }) {
 
 A component that calls two Suspense hooks fetches them one after the other. The first hook suspends before the second hook runs, so the second request starts only after the first one settles.
 
-```tsx title="A waterfall"
+```tsx no-transpile title="A waterfall"
 function PostWithAuthor({ id, authorId }: { id: number; authorId: number }) {
   const { data: post } = useSuspenseGetPostQuery(id)
   // This request starts only after `getPost` settles
@@ -137,7 +137,7 @@ If the second query needs data from the first, it has to wait for the first one 
 
 Pass [`skipToken`](../api/created-api/hooks.mdx#skiptoken) as the arg to skip a query. A skipped Suspense hook never suspends or throws, and returns the same result as `useQuery` with `skipToken`. That means `data` may be `undefined`, and the result type reflects that:
 
-```tsx title="Skipping a Suspense query"
+```tsx no-transpile title="Skipping a Suspense query"
 import { skipToken } from '@reduxjs/toolkit/query/react'
 
 function User({ id }: { id?: number }) {
@@ -180,7 +180,7 @@ Cannot update a component (`%s`) while rendering a different component (`%s`).
 
 `configureStore` adds the `autoBatchEnhancer` by default. If you pass your own `enhancers` callback, keep the default enhancers:
 
-```ts
+```ts no-transpile
 const store = configureStore({
   reducer,
   // highlight-next-line
