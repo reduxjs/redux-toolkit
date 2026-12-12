@@ -859,6 +859,9 @@ describe('upsertQueryData with a promise', () => {
       expect(promiseApi.endpoints.getThing.select(1)(store.getState())).toEqual(
         result,
       )
+      expect(store.getState().api.provided.keys).toEqual({
+        'getThing(1)': [{ type: 'Thing' }],
+      })
     },
   )
 

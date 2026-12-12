@@ -5,6 +5,7 @@ import {
   createSlice,
   isAnyOf,
   isFulfilled,
+  isRejected,
   isRejectedWithValue,
   createNextState,
   prepareAutoBatched,
@@ -744,7 +745,11 @@ export function buildSlice({
           }
         })
         .addMatcher(
-          isAnyOf(isFulfilled(queryThunk), isRejectedWithValue(queryThunk)),
+          isAnyOf(
+            isFulfilled(queryThunk),
+            isRejectedWithValue(queryThunk),
+            isUpsertRejection,
+          ),
           (draft, action) => {
             writeProvidedTagsForQueries(draft, [action])
           },
@@ -806,6 +811,18 @@ export function buildSlice({
     invalidationSlice.caseReducers.updateProvidedBy(
       draft,
       invalidationSlice.actions.updateProvidedBy(providedByEntries),
+    )
+  }
+
+  // Includes an upsert whose promise rejected with `undefined`, which carries
+  // no rejection value but still writes an error entry
+  function isUpsertRejection(
+    action: UnknownAction,
+  ): action is ReturnType<QueryThunk['rejected']> {
+    return (
+      isRejected(queryThunk)(action) &&
+      !action.meta.condition &&
+      isUpsertQuery(action.meta.arg)
     )
   }
 
@@ -913,6 +930,7 @@ export function buildSlice({
   const isQueryResult = isAnyOf(
     isFulfilled(queryThunk),
     isRejectedWithValue(queryThunk),
+    isUpsertRejection,
   )
 
   const reducer: typeof combinedReducer = (state, action) => {
@@ -931,8 +949,7 @@ export function buildSlice({
       const entry = state.queries?.[action.meta.arg.queryCacheKey]
       if (
         isIgnoredRequest(entry, action.meta.seq) ||
-        (isRejectedWithValue(action) &&
-          isUpsertQuery(action.meta.arg) &&
+        (isUpsertRejection(action) &&
           entry?.requestId !== action.meta.requestId)
       ) {
         return { ...nextState, provided: state.provided }
