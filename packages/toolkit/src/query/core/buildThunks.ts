@@ -40,7 +40,7 @@ import {
   isQueryDefinition,
 } from '../endpointDefinitions'
 import { HandledError } from '../HandledError'
-import type { UnwrapPromise } from '../tsHelpers'
+import type { MaybePromise, UnwrapPromise } from '../tsHelpers'
 import { noop } from '../utils/noop'
 import { skipToken } from '../utils/skipToken'
 import type {
@@ -227,6 +227,18 @@ function defaultTransformResponse(baseQueryReturnValue: unknown) {
   return baseQueryReturnValue
 }
 
+function isThenable<T>(value: MaybePromise<T>): value is PromiseLike<T> {
+  if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
+    return false
+  }
+  try {
+    return typeof (value as PromiseLike<T>).then === 'function'
+  } catch {
+    // `Promise.resolve` reads `then` again and rejects with the same error
+    return true
+  }
+}
+
 export type MaybeDrafted<T> = T | Draft<T>
 export type Recipe<T> = (data: MaybeDrafted<T>) => void | MaybeDrafted<T>
 export type UpsertRecipe<T> = (
@@ -328,7 +340,7 @@ export type UpsertQueryDataThunk<
 > = <EndpointName extends AllQueryKeys<Definitions>>(
   endpointName: EndpointName,
   arg: QueryArgFromAnyQueryDefinition<Definitions, EndpointName>,
-  value: DataFromAnyQueryDefinition<Definitions, EndpointName>,
+  value: MaybePromise<DataFromAnyQueryDefinition<Definitions, EndpointName>>,
 ) => ThunkAction<
   UpsertThunkResult<Definitions, EndpointName>,
   PartialState,
@@ -570,6 +582,14 @@ export function buildThunks<
   const upsertQueryData: UpsertQueryDataThunk<Definitions, State> =
     (endpointName, arg, value) => (dispatch) => {
       type EndpointName = typeof endpointName
+      // Handled right away, so a rejection is not reported as unhandled when
+      // the request fails before it reads the value
+      const settled = isThenable(value)
+        ? Promise.resolve(value).then(
+            (data) => ({ data }),
+            (error: unknown) => new HandledError(error),
+          )
+        : undefined
       const res = dispatch(
         (
           api.endpoints[endpointName] as ApiEndpointQuery<
@@ -579,7 +599,13 @@ export function buildThunks<
         ).initiate(arg, {
           subscribe: false,
           forceRefetch: true,
-          [forceQueryFnSymbol]: () => ({ data: value }),
+          [forceQueryFnSymbol]: settled
+            ? async () => {
+                const result = await settled
+                if (result instanceof HandledError) throw result
+                return result
+              }
+            : () => ({ data: value }),
         }),
       ) as UpsertThunkResult<Definitions, EndpointName>
 
@@ -643,6 +669,7 @@ export function buildThunks<
       endpointDefinition
 
     const isQuery = arg.type === ENDPOINT_QUERY
+    const forceQueryFn = isQuery ? arg[forceQueryFnSymbol] : undefined
 
     try {
       let transformResponse: TransformCallback = defaultTransformResponse
@@ -659,8 +686,6 @@ export function buildThunks<
         queryCacheKey: isQuery ? arg.queryCacheKey : undefined,
         startReason: isQuery ? arg.startReason : undefined,
       }
-
-      const forceQueryFn = isQuery ? arg[forceQueryFnSymbol] : undefined
 
       let finalQueryReturnValue: QueryReturnValue
 
@@ -716,7 +741,7 @@ export function buildThunks<
 
         if (forceQueryFn) {
           // upsertQueryData relies on this to pass in the user-provided value
-          result = forceQueryFn()
+          result = await forceQueryFn()
         } else if (endpointDefinition.query) {
           // We should only run `transformResponse` when the endpoint has a `query` method,
           // and we're not doing an `upsertQueryData`.
@@ -930,10 +955,13 @@ export function buildThunks<
     } catch (error) {
       let caughtError = error
       if (caughtError instanceof HandledError) {
-        let transformErrorResponse = getTransformCallbackForEndpoint(
-          endpointDefinition,
-          'transformErrorResponse',
-        )
+        // upsertQueryData errors are already final, like its data
+        const transformErrorResponse = forceQueryFn
+          ? defaultTransformResponse
+          : getTransformCallbackForEndpoint(
+              endpointDefinition,
+              'transformErrorResponse',
+            )
         const { rawErrorResponseSchema, errorResponseSchema } =
           endpointDefinition
 
@@ -952,7 +980,11 @@ export function buildThunks<
             )
           }
 
-          if (metaSchema && !shouldSkip(skipSchemaValidation, 'meta')) {
+          if (
+            metaSchema &&
+            !forceQueryFn &&
+            !shouldSkip(skipSchemaValidation, 'meta')
+          ) {
             meta = await parseWithSchema(metaSchema, meta, 'metaSchema', meta)
           }
           let transformedErrorResponse = await transformErrorResponse(

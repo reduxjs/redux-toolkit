@@ -583,18 +583,22 @@ describe('query promise behavior', () => {
     expect(countSubscribers(promise.queryCacheKey)).toBe(0)
   })
 
-  test('upsertQueryData resolves with the written data and is not tracked as a running query', async () => {
+  test('upsertQueryData resolves with the written data and is tracked as a running query until then', async () => {
     const { store } = promiseStoreRef
 
     const upsert = store.dispatch(
       promiseApi.util.upsertQueryData('getThing', 'upserted', 'from-upsert'),
     )
 
+    const running = store.dispatch(promiseApi.util.getRunningQueriesThunk())
+    expect(running).toHaveLength(1)
+    expect(running[0].requestId).toBe(upsert.requestId)
+
+    await upsert
+
     expect(
       store.dispatch(promiseApi.util.getRunningQueriesThunk()),
     ).toHaveLength(0)
-
-    await upsert
 
     const entry = promiseApi.endpoints.getThing.select('upserted')(
       store.getState(),
