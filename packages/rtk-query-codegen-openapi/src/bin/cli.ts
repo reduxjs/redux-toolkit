@@ -56,7 +56,7 @@ if (program.args.length === 0 || !/\.([mc]?(jsx?|tsx?)|jsonc?)?$/.test(configFil
   program.help();
 } else {
   if (/\.[mc]?tsx?$/.test(configFile) && !ts) {
-    console.error('Encountered a TypeScript configfile, but none of esbuild-runner, ts-node or tsx are installed.');
+    console.error('Encountered a TypeScript configfile, but none of esbuild-runner, ts-node or tsx are installed, and your Node.js version does not support native type stripping (requires Node >= 22.18 / 23.6+ with type stripping enabled).');
     process.exit(1);
   }
   run(resolve(process.cwd(), configFile));
