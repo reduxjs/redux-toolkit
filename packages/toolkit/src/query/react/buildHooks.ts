@@ -1655,6 +1655,9 @@ const DEFAULT_SUSPENSE_RETAIN_FOR = 30
 /** Shortest retention, in seconds, a Suspense query hook asks for. */
 const MIN_SUSPENSE_TIMER = 1
 
+/** Passed to `useDeferredValue` in place of the arg when `deferArg` is off. */
+const NOT_DEFERRED = Symbol('NOT_DEFERRED')
+
 /** Running requests a Suspense query hook has already asked to retain. */
 const retainedSuspenseRequests = new WeakSet<PromiseLike<unknown>>()
 
@@ -2189,8 +2192,13 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       }
       baseOptions = rest
     }
-    const deferredArg = useDeferredValueIfAvailable(arg)
-    const effectiveArg = deferArg ? deferredArg : arg
+    // Passing a constant when `deferArg` is off keeps `useDeferredValue`
+    // from scheduling a deferred re-render on every arg change.
+    const deferredArg = useDeferredValueIfAvailable(
+      deferArg ? arg : NOT_DEFERRED,
+    )
+    const effectiveArg =
+      deferArg && deferredArg !== NOT_DEFERRED ? deferredArg : arg
     const dispatch = useDispatch<ThunkDispatch<any, any, UnknownAction>>()
 
     const result = useBaseHook(effectiveArg, { ...baseOptions, skip: false })
@@ -2225,7 +2233,7 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       // Starts the request, or joins the running one. Joining still goes
       // through `initiate` so the cache entry is retained for `retainFor`
       // whoever started the request.
-      const started = dispatch(
+      dispatch(
         endpoint.initiate(effectiveArg, {
           subscribe: false,
           retainFor: Math.max(retainFor, MIN_SUSPENSE_TIMER),
@@ -2234,7 +2242,11 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       )
       // `initiate` returns a new promise on every call; React needs the
       // same promise across retries.
-      promise = dispatch(endpoint.getRunningQuery(effectiveArg)) ?? started
+      promise = dispatch(endpoint.getRunningQuery(effectiveArg))
+      // No request is running when `initiate` skipped because the entry
+      // already settled, here with no data. Suspending on the promise it
+      // returned would retry forever, since each call returns a new one.
+      if (!promise) throw new SuspenseResolvedWithoutDataError(endpointName)
       retainedSuspenseRequests.add(promise)
     }
 

@@ -7,6 +7,7 @@ import {
   fakeBaseQuery,
   retry,
   skipToken,
+  SuspenseResolvedWithoutDataError,
 } from '@reduxjs/toolkit/query/react'
 import {
   act,
@@ -1570,5 +1571,139 @@ describe('useSuspenseInfiniteQuery', () => {
     )
     expect(screen.queryByText('fallback')).toBeNull()
     expect(t.calls).toEqual(['a:0', 'a:1', 'a:0', 'a:1'])
+  })
+})
+
+describe('useSuspenseQuery: settled entries and deferred args', () => {
+  test('an entry that settles with undefined data reaches the error boundary', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let calls = 0
+    const api = createApi({
+      baseQuery: fakeBaseQuery<PostError>(),
+      endpoints: (build) => ({
+        getNothing: build.query<string, void>({
+          queryFn: async () => {
+            calls++
+            await tick(5)
+            return { data: undefined as unknown as string }
+          },
+        }),
+      }),
+    })
+    const store = configureStore({
+      reducer: { [api.reducerPath]: api.reducer },
+      middleware: (gDM) => gDM().concat(api.middleware),
+    })
+    let caught: unknown
+    class CaptureBoundary extends Component<
+      { children: ReactNode },
+      { failed: boolean }
+    > {
+      override state = { failed: false }
+      static getDerivedStateFromError(error: unknown) {
+        caught = error
+        return { failed: true }
+      }
+      override render() {
+        return this.state.failed ? (
+          <div data-testid="boundary" />
+        ) : (
+          this.props.children
+        )
+      }
+    }
+    function View() {
+      const { data } = api.endpoints.getNothing.useSuspenseQuery()
+      return <div data-testid="value">{data}</div>
+    }
+    await act(async () => {
+      render(
+        <Provider store={store}>
+          <CaptureBoundary>
+            <Suspense fallback={<div>fallback</div>}>
+              <View />
+            </Suspense>
+          </CaptureBoundary>
+        </Provider>,
+      )
+    })
+    await screen.findByTestId('boundary')
+    expect(caught).toBeInstanceOf(SuspenseResolvedWithoutDataError)
+    expect(calls).toBe(1)
+    consoleError.mockRestore()
+  })
+
+  test('without deferArg, an arg change renders once and schedules no deferred render', async () => {
+    const t = setup()
+    await act(async () => {
+      await t.store.dispatch(
+        t.api.util.upsertQueryData('getPost', 1, { id: 1, title: 'post 1' }),
+      )
+      await t.store.dispatch(
+        t.api.util.upsertQueryData('getPost', 2, { id: 2, title: 'post 2' }),
+      )
+    })
+    let renders = 0
+    function View({ id }: { id: number }) {
+      renders++
+      const { data } = t.api.endpoints.getPost.useSuspenseQuery(id)
+      return <div data-testid="post">{data.title}</div>
+    }
+    function Parent() {
+      const [id, setId] = useState(1)
+      return (
+        <>
+          <button onClick={() => setId(2)}>next</button>
+          <View id={id} />
+        </>
+      )
+    }
+    await t.render(
+      <Suspense fallback={<div>fallback</div>}>
+        <Parent />
+      </Suspense>,
+    )
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    const before = renders
+    await act(async () => {
+      fireEvent.click(screen.getByText('next'))
+    })
+    await act(() => tick(5))
+    expect(screen.getByTestId('post').textContent).toBe('post 2')
+    expect(renders - before).toBe(1)
+  })
+
+  test('turning deferArg on after mount keeps using the current arg', async () => {
+    const t = setup()
+    await act(async () => {
+      await t.store.dispatch(
+        t.api.util.upsertQueryData('getPost', 1, { id: 1, title: 'post 1' }),
+      )
+    })
+    function View({ deferArg }: { deferArg: boolean }) {
+      const { data } = t.api.endpoints.getPost.useSuspenseQuery(1, { deferArg })
+      return <div data-testid="post">{data.title}</div>
+    }
+    function Parent() {
+      const [deferArg, setDeferArg] = useState(false)
+      return (
+        <>
+          <button onClick={() => setDeferArg(true)}>defer</button>
+          <View deferArg={deferArg} />
+        </>
+      )
+    }
+    await t.render(
+      <Suspense fallback={<div>fallback</div>}>
+        <Parent />
+      </Suspense>,
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByText('defer'))
+    })
+    await act(() => tick(5))
+    expect(screen.queryByText('fallback')).toBeNull()
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    expect(t.calls).toEqual([])
   })
 })
