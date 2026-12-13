@@ -549,20 +549,22 @@ If a thunk was cancelled, the result of the promise will be a `rejected` action 
 So if you wanted to test that a thunk was cancelled before executing, you can do the following:
 
 ```ts no-transpile
-import { createAsyncThunk } from '@reduxjs/toolkit'
+import { configureStore, createAsyncThunk } from '@reduxjs/toolkit'
 
 test('this thunk should always be skipped', async () => {
+  const store = configureStore({ reducer: () => null })
   const thunk = createAsyncThunk(
     'users/fetchById',
-    async () => throw new Error('This promise should never be entered'),
+    async () => {
+      throw new Error('The payload creator should not run')
+    },
     {
       condition: () => false,
-    }
+    },
   )
-  const result = await thunk()(dispatch, getState, null)
+  const result = await store.dispatch(thunk())
 
-  expect(result.meta.condition).toBe(true)
-  expect(result.meta.aborted).toBe(false)
+  expect(result.meta).toMatchObject({ condition: true, aborted: false })
 })
 ```
 
