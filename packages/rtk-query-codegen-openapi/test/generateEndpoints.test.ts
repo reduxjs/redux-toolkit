@@ -1486,6 +1486,53 @@ describe('outputTypesFile option', () => {
     ).rejects.toThrow('`outputTypesFile` must differ from `outputFile`');
   });
 
+  test('throws when the types import would resolve to outputFile', async () => {
+    await expect(
+      generateEndpoints({
+        apiFile: './test/fixtures/emptyApi.ts',
+        outputFile: './test/tmp/outputTypesFile/petApi.ts',
+        outputTypesFile: './test/tmp/outputTypesFile/petApi.tsx',
+        schemaFile,
+      })
+    ).rejects.toThrow('would be imported as ./petApi, which resolves to `outputFile`');
+  });
+
+  test('imports types whose names start with two underscores by their declared name', async () => {
+    const underscoreSchemaFile = path.join(outDir, 'underscore.json');
+    await fs.writeFile(
+      underscoreSchemaFile,
+      JSON.stringify({
+        openapi: '3.0.2',
+        info: { title: 'leading underscores', version: '1.0.0' },
+        paths: {
+          '/foo': {
+            get: {
+              operationId: '__foo',
+              responses: {
+                '200': { description: 'ok', content: { 'application/json': { schema: { type: 'string' } } } },
+              },
+            },
+          },
+        },
+      })
+    );
+
+    await generateEndpoints({
+      apiFile: './test/fixtures/emptyApi.ts',
+      outputFile: './test/tmp/outputTypesFile/fooApi.ts',
+      outputTypesFile: './test/tmp/outputTypesFile/fooTypes.ts',
+      schemaFile: underscoreSchemaFile,
+      operationIdTransformer: 'none',
+    });
+
+    const api = await fs.readFile(path.join(outDir, 'fooApi.ts'), 'utf8');
+    const types = await fs.readFile(path.join(outDir, 'fooTypes.ts'), 'utf8');
+    expect(types).toContain('export type __fooApiResponse =');
+    expect(types).toContain('export type __fooApiArg =');
+    expect(api).toMatch(/import type \{[^}]*\b__fooApiResponse\b[^}]*\} from "\.\/fooTypes";/);
+    expect(api).not.toContain('___foo');
+  });
+
   test('parseConfig rejects output files sharing one outputTypesFile', () => {
     expect(() =>
       parseConfig({

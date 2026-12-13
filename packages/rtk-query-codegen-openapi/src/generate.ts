@@ -497,6 +497,11 @@ export async function generateApi(
     }
     if (outputTypesFile) {
       typesFile = toImportSpecifier(relativeImportPath(outputFile, outputTypesFile), esmExtensions);
+      if (typesFile === toImportSpecifier(relativeImportPath(outputFile, outputFile), esmExtensions)) {
+        throw new Error(
+          `\`outputTypesFile\` ${outputTypesFile} would be imported as ${typesFile}, which resolves to \`outputFile\` ${outputFile}. Give it a different file name.`
+        );
+      }
     }
   }
 
@@ -534,7 +539,8 @@ export async function generateApi(
     ...ctx.enumAliases,
   ];
 
-  const interfaceNames = Object.keys(interfaces);
+  // the registry is keyed by `escapedText`, which prefixes names starting with `__` with an extra underscore
+  const interfaceNames = Object.values(interfaces).map((declaration) => declaration.name.text);
 
   const api = printer.printNode(
     ts.EmitHint.Unspecified,
