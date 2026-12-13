@@ -15,7 +15,13 @@ import {
 import type { OpenAPIV3 } from 'openapi-types';
 import ts from 'typescript';
 import type { ObjectPropertyDefinitions } from './codegen';
-import { generateCreateApiCall, generateEndpointDefinition, generateImportNode, generateTagTypes } from './codegen';
+import {
+  generateCreateApiCall,
+  generateEndpointDefinition,
+  generateImportNode,
+  generateTagTypes,
+  generateTypeImportNode,
+} from './codegen';
 import { generateReactHooks } from './generators/react-hooks';
 import type {
   EndpointMatcher,
@@ -391,8 +397,8 @@ export function getOverrides(
  *
  * @param spec - The path or URL of the OpenAPI schema to generate from.
  * @param options - The generation options.
- * @returns A {@linkcode Promise | promise} resolving to the generated source code.
- * @throws An {@linkcode Error} if the schema cannot be loaded, if two generated types collide on a name, or if a path references a parameter it does not declare.
+ * @returns A {@linkcode Promise | promise} resolving to the generated source code, split into the {@linkcode GeneratedSources.types | types} source when {@linkcode GenerationOptions.outputTypesFile | outputTypesFile} is set.
+ * @throws An {@linkcode Error} if the schema cannot be loaded, if two generated types collide on a name, if a path references a parameter it does not declare, or if {@linkcode GenerationOptions.outputTypesFile | outputTypesFile} is set without {@linkcode GenerationOptions.outputFile | outputFile}.
  *
  * @since 1.0.0
  * @public
@@ -409,6 +415,7 @@ export async function generateApi(
     hooks = false,
     tag = false,
     outputFile,
+    outputTypesFile,
     isDataResponse = defaultIsDataResponse,
     filterEndpoints,
     endpointOverrides,
@@ -427,7 +434,11 @@ export async function generateApi(
     operationIdTransformer = 'camelCase',
     exportAllSchemas = false,
   }: GenerationOptions
-) {
+): Promise<GeneratedSources> {
+  if (outputTypesFile && !outputFile) {
+    throw new Error('`outputTypesFile` requires `outputFile` to be set, as the api file imports its types from it.');
+  }
+
   const v3Doc = (v3DocCache[spec] ??= await getV3Doc(spec, httpResolverOptions));
 
   const ctx = createContext(v3Doc, {
@@ -478,44 +489,61 @@ export async function generateApi(
     return declaration;
   }
 
+  let typesFile: string | undefined;
   if (outputFile) {
     outputFile = path.resolve(process.cwd(), outputFile);
     if (apiFile.startsWith('.')) {
-      apiFile = path.relative(path.dirname(outputFile), apiFile);
-      apiFile = apiFile.replace(/\\/g, '/');
-      if (!apiFile.startsWith('.')) apiFile = `./${apiFile}`;
+      apiFile = relativeImportPath(outputFile, apiFile);
+    }
+    if (outputTypesFile) {
+      typesFile = toImportSpecifier(relativeImportPath(outputFile, outputTypesFile), esmExtensions);
     }
   }
 
-  if (esmExtensions === true) {
-    // Convert TS/JSX extensions to their JS equivalents
-    apiFile = apiFile
-      .replace(/\.mts$/, '.mjs')
-      .replace(/\.[jt]sx$/, '.jsx')
-      .replace(/\.ts$/, '.js');
-  } else {
-    // Remove all extensions
-    apiFile = apiFile.replace(/\.[jt]sx?$/, '');
-  }
+  apiFile = toImportSpecifier(apiFile, esmExtensions);
 
-  return printer.printNode(
+  // generating the endpoints registers their argument and response types, so it has to happen before those are emitted
+  const createApiCall = generateCreateApiCall({
+    tag,
+    endpointDefinitions: factory.createObjectLiteralExpression(
+      operationDefinitions.map((operationDefinition) =>
+        generateEndpoint({
+          operationDefinition,
+          overrides: getOverrides(operationDefinition, endpointOverrides, operationIdTransformer),
+        })
+      ),
+      true
+    ),
+  });
+
+  const typeStatements: ts.Statement[] = [
+    ...Object.values(interfaces),
+    ...(outputRegexConstants
+      ? ctx.aliases.flatMap((alias) => {
+          if (!ts.isInterfaceDeclaration(alias) && !ts.isTypeAliasDeclaration(alias)) return [alias];
+
+          const typeName = alias.name.escapedText.toString();
+          const schema = v3Doc.components?.schemas?.[typeName];
+          if (!schema) return [alias];
+
+          const regexConstants = generateRegexConstantsForType(typeName, schema, ctx);
+          return regexConstants.length > 0 ? [alias, ...regexConstants] : [alias];
+        })
+      : ctx.aliases),
+    ...(exportAllSchemas && v3Doc.components?.schemas ? generateAllSchemaTypes(v3Doc.components.schemas, ctx) : []),
+    ...ctx.enumAliases,
+  ];
+
+  const interfaceNames = Object.keys(interfaces);
+
+  const api = printer.printNode(
     ts.EmitHint.Unspecified,
     factory.createSourceFile(
       [
         generateImportNode(apiFile, { [apiImport]: 'api' }),
+        ...(typesFile && interfaceNames.length > 0 ? [generateTypeImportNode(typesFile, interfaceNames)] : []),
         ...(tag ? [generateTagTypes({ addTagTypes: extractAllTagTypes({ operationDefinitions }) })] : []),
-        generateCreateApiCall({
-          tag,
-          endpointDefinitions: factory.createObjectLiteralExpression(
-            operationDefinitions.map((operationDefinition) =>
-              generateEndpoint({
-                operationDefinition,
-                overrides: getOverrides(operationDefinition, endpointOverrides, operationIdTransformer),
-              })
-            ),
-            true
-          ),
-        }),
+        createApiCall,
         factory.createExportDeclaration(
           undefined,
           false,
@@ -527,21 +555,7 @@ export async function generateApi(
           ]),
           undefined
         ),
-        ...Object.values(interfaces),
-        ...(outputRegexConstants
-          ? ctx.aliases.flatMap((alias) => {
-              if (!ts.isInterfaceDeclaration(alias) && !ts.isTypeAliasDeclaration(alias)) return [alias];
-
-              const typeName = alias.name.escapedText.toString();
-              const schema = v3Doc.components?.schemas?.[typeName];
-              if (!schema) return [alias];
-
-              const regexConstants = generateRegexConstantsForType(typeName, schema, ctx);
-              return regexConstants.length > 0 ? [alias, ...regexConstants] : [alias];
-            })
-          : ctx.aliases),
-        ...(exportAllSchemas && v3Doc.components?.schemas ? generateAllSchemaTypes(v3Doc.components.schemas, ctx) : []),
-        ...ctx.enumAliases,
+        ...(typesFile ? [] : typeStatements),
         ...(hooks
           ? [
               generateReactHooks({
@@ -560,6 +574,18 @@ export async function generateApi(
     ),
     resultFile
   );
+
+  if (!typesFile) {
+    return { api };
+  }
+
+  const types = printer.printNode(
+    ts.EmitHint.Unspecified,
+    factory.createSourceFile(typeStatements, factory.createToken(ts.SyntaxKind.EndOfFileToken), ts.NodeFlags.None),
+    resultFile
+  );
+
+  return { api, types };
 
   /**
    * Collects the distinct tags declared across every operation, preserving
@@ -1055,6 +1081,63 @@ export async function generateApi(
     return {}; /* TODO needs implementation - skip for now */
   }
 }
+
+/**
+ * Turns a file path into an import specifier relative to the directory of
+ * {@linkcode fromFile}, using forward slashes and always starting with `.`.
+ *
+ * @param fromFile - The absolute path of the file the import is written in.
+ * @param toFile - The path of the imported file, resolved against the current working directory.
+ * @returns The relative import specifier, still carrying its file extension.
+ *
+ * @internal
+ */
+function relativeImportPath(fromFile: string, toFile: string) {
+  const relativePath = path.relative(path.dirname(fromFile), path.resolve(process.cwd(), toFile)).replace(/\\/g, '/');
+  return /^\.\.?\//.test(relativePath) ? relativePath : `./${relativePath}`;
+}
+
+/**
+ * Adjusts the file extension of an import specifier: with
+ * {@linkcode esmExtensions} TS/JSX extensions are converted to their JS
+ * equivalents, otherwise they are removed.
+ *
+ * @param file - The import specifier to adjust.
+ * @param esmExtensions - Whether to keep a (compiled) file extension.
+ * @returns The import specifier with its extension adjusted.
+ *
+ * @internal
+ */
+function toImportSpecifier(file: string, esmExtensions: boolean) {
+  if (esmExtensions === true) {
+    // Convert TS/JSX extensions to their JS equivalents
+    return file
+      .replace(/\.mts$/, '.mjs')
+      .replace(/\.[jt]sx$/, '.jsx')
+      .replace(/\.ts$/, '.js');
+  }
+  // Remove all extensions
+  return file.replace(/\.[jt]sx?$/, '');
+}
+
+/**
+ * The generated source code of one output file.
+ *
+ * @since 2.3.0
+ * @public
+ */
+export type GeneratedSources = {
+  /**
+   * The source code of the api file.
+   */
+  api: string;
+
+  /**
+   * The source code of the types file, present only when
+   * {@linkcode GenerationOptions.outputTypesFile | outputTypesFile} is set.
+   */
+  types?: string;
+};
 
 /**
  * Accesses a property of an object, falling back to bracket notation when

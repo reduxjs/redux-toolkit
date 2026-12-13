@@ -1,7 +1,8 @@
-import { generateEndpoints } from '@rtk-query/codegen-openapi';
+import { generateEndpoints, parseConfig } from '@rtk-query/codegen-openapi';
 import fs from 'node:fs/promises';
 import path, { resolve } from 'node:path';
 import { rimraf } from 'rimraf';
+import ts from 'typescript';
 import { isDir, removeTempDir } from './cli.test';
 
 const tmpDir = path.resolve(__dirname, 'tmp');
@@ -1329,4 +1330,201 @@ describe('exportAllSchemas options', () => {
       expect(api).toContain('ExtraModel');
     }
   );
+});
+
+describe('outputTypesFile option', () => {
+  const schemaFile = resolve(__dirname, 'fixtures/petstore.json');
+  const outDir = path.resolve(tmpDir, 'outputTypesFile');
+
+  beforeEach(async () => {
+    await fs.mkdir(outDir, { recursive: true });
+  });
+
+  afterEach(async () => {
+    await rimraf(outDir);
+  });
+
+  test('writes the generated types to a separate file the api file imports them from', async () => {
+    await generateEndpoints({
+      apiFile: './test/fixtures/emptyApi.ts',
+      outputFile: './test/tmp/outputTypesFile/petApi.ts',
+      outputTypesFile: './test/tmp/outputTypesFile/petTypes.ts',
+      schemaFile,
+      hooks: true,
+    });
+
+    const api = await fs.readFile(path.join(outDir, 'petApi.ts'), 'utf8');
+    const types = await fs.readFile(path.join(outDir, 'petTypes.ts'), 'utf8');
+
+    expect(api).toMatch(/import type \{[^}]*\bGetPetByIdApiResponse\b[^}]*\} from "\.\/petTypes";/);
+    expect(api).toMatch(/import type \{[^}]*\bGetPetByIdApiArg\b[^}]*\} from "\.\/petTypes";/);
+    expect(api).toContain('useGetPetByIdQuery');
+    expect(api).not.toMatch(/export (type|interface|enum) /);
+
+    expect(types).toContain('export type GetPetByIdApiResponse =');
+    expect(types).toContain('export type GetPetByIdApiArg =');
+    expect(types).toContain('export type Pet =');
+    expect(types).not.toContain('import ');
+    expect(types).not.toContain('injectEndpoints');
+  });
+
+  test('the separate files type check together', async () => {
+    await fs.copyFile(path.resolve(__dirname, 'fixtures/emptyApi.ts'), path.join(outDir, 'emptyApi.ts'));
+    await fs.mkdir(path.join(outDir, 'types'), { recursive: true });
+
+    await generateEndpoints({
+      apiFile: './test/tmp/outputTypesFile/emptyApi.ts',
+      outputFile: './test/tmp/outputTypesFile/petApi.ts',
+      outputTypesFile: './test/tmp/outputTypesFile/types/petTypes.ts',
+      schemaFile,
+      hooks: true,
+      enumStyle: 'enum',
+    });
+
+    const api = await fs.readFile(path.join(outDir, 'petApi.ts'), 'utf8');
+    expect(api).toContain('from "./types/petTypes";');
+
+    const program = ts.createProgram([path.join(outDir, 'petApi.ts'), path.join(outDir, 'types/petTypes.ts')], {
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      jsx: ts.JsxEmit.React,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      target: ts.ScriptTarget.ESNext,
+      verbatimModuleSyntax: true,
+    });
+    const diagnostics = ts
+      .getPreEmitDiagnostics(program)
+      .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
+
+    expect(diagnostics).toEqual([]);
+  });
+
+  test('moves enums, regex constants and all schemas into the types file', async () => {
+    await generateEndpoints({
+      apiFile: './test/fixtures/emptyApi.ts',
+      outputFile: './test/tmp/outputTypesFile/petApi.ts',
+      outputTypesFile: './test/tmp/outputTypesFile/petTypes.ts',
+      schemaFile,
+      enumStyle: 'enum',
+      outputRegexConstants: true,
+      exportAllSchemas: true,
+    });
+
+    const api = await fs.readFile(path.join(outDir, 'petApi.ts'), 'utf8');
+    const types = await fs.readFile(path.join(outDir, 'petTypes.ts'), 'utf8');
+
+    expect(types).toMatch(/export enum \w+/);
+    expect(api).not.toMatch(/enum \w+/);
+    for (const declaration of ['Available = "available"', 'export const tagNamePattern', 'export type ExtraModel']) {
+      expect(types).toContain(declaration);
+      expect(api).not.toContain(declaration);
+    }
+  });
+
+  test('applies esmExtensions to the types import', async () => {
+    await generateEndpoints({
+      apiFile: './test/fixtures/emptyApi.ts',
+      outputFile: './test/tmp/outputTypesFile/petApi.ts',
+      outputTypesFile: './test/tmp/outputTypesFile/petTypes.ts',
+      schemaFile,
+      esmExtensions: true,
+    });
+
+    const api = await fs.readFile(path.join(outDir, 'petApi.ts'), 'utf8');
+    expect(api).toContain('from "./petTypes.js";');
+  });
+
+  test('imports a types file in a dot-directory with a relative specifier', async () => {
+    await fs.mkdir(path.join(outDir, '.generated'), { recursive: true });
+
+    await generateEndpoints({
+      apiFile: './test/fixtures/emptyApi.ts',
+      outputFile: './test/tmp/outputTypesFile/petApi.ts',
+      outputTypesFile: './test/tmp/outputTypesFile/.generated/petTypes.ts',
+      schemaFile,
+    });
+
+    const api = await fs.readFile(path.join(outDir, 'petApi.ts'), 'utf8');
+    expect(api).toContain('from "./.generated/petTypes";');
+  });
+
+  test('keeps the types in the api file when outputTypesFile is not set', async () => {
+    await generateEndpoints({
+      apiFile: './test/fixtures/emptyApi.ts',
+      outputFile: './test/tmp/outputTypesFile/petApi.ts',
+      schemaFile,
+    });
+
+    const api = await fs.readFile(path.join(outDir, 'petApi.ts'), 'utf8');
+    expect(api).toContain('export type GetPetByIdApiResponse =');
+    expect(api).toContain('export type Pet =');
+    expect(api).not.toContain('import type');
+    expect(await fs.readdir(outDir)).toEqual(['petApi.ts']);
+  });
+
+  test('throws when outputTypesFile is set without outputFile', async () => {
+    await expect(
+      // @ts-expect-error `outputTypesFile` is not accepted without `outputFile`
+      generateEndpoints({
+        apiFile: './fixtures/emptyApi.ts',
+        outputTypesFile: './test/tmp/outputTypesFile/petTypes.ts',
+        schemaFile,
+      })
+    ).rejects.toThrow('`outputTypesFile` requires `outputFile`');
+  });
+
+  test('throws when outputTypesFile is the same file as outputFile', async () => {
+    await expect(
+      generateEndpoints({
+        apiFile: './test/fixtures/emptyApi.ts',
+        outputFile: './test/tmp/outputTypesFile/petApi.ts',
+        outputTypesFile: './test/tmp/outputTypesFile/petApi.ts',
+        schemaFile,
+      })
+    ).rejects.toThrow('`outputTypesFile` must differ from `outputFile`');
+  });
+
+  test('parseConfig rejects output files sharing one outputTypesFile', () => {
+    expect(() =>
+      parseConfig({
+        apiFile: './fixtures/emptyApi.ts',
+        schemaFile,
+        outputFiles: {
+          './tmp/user.ts': { filterEndpoints: [/user/i], outputTypesFile: './tmp/types.ts' },
+          './tmp/pet.ts': { filterEndpoints: [/pet/i], outputTypesFile: './tmp/types.ts' },
+        },
+      })
+    ).toThrow('is used by both ./tmp/user.ts and ./tmp/pet.ts');
+  });
+
+  test('parseConfig rejects an outputTypesFile that is another output file', () => {
+    expect(() =>
+      parseConfig({
+        apiFile: './fixtures/emptyApi.ts',
+        schemaFile,
+        outputFiles: {
+          './tmp/user.ts': { filterEndpoints: [/user/i], outputTypesFile: './tmp/pet.ts' },
+          './tmp/pet.ts': { filterEndpoints: [/pet/i] },
+        },
+      })
+    ).toThrow('`outputTypesFile` ./tmp/pet.ts of ./tmp/user.ts would overwrite an output file.');
+  });
+
+  test('parseConfig keeps a distinct outputTypesFile per output file', () => {
+    expect(
+      parseConfig({
+        apiFile: './fixtures/emptyApi.ts',
+        schemaFile,
+        outputFiles: {
+          './tmp/user.ts': { filterEndpoints: [/user/i], outputTypesFile: './tmp/userTypes.ts' },
+          './tmp/pet.ts': { filterEndpoints: [/pet/i], outputTypesFile: './tmp/petTypes.ts' },
+        },
+      }).map(({ outputFile, outputTypesFile }) => [outputFile, outputTypesFile])
+    ).toEqual([
+      ['./tmp/user.ts', './tmp/userTypes.ts'],
+      ['./tmp/pet.ts', './tmp/petTypes.ts'],
+    ]);
+  });
 });
