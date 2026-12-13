@@ -123,6 +123,7 @@ interface SimpleUsage {
     boolean | { queries: boolean; lazyQueries: boolean; mutations: boolean }
   tag?: boolean
   outputFile: string
+  outputTypesFile?: string
   filterEndpoints?:
     string | RegExp | EndpointMatcherFunction | Array<string | RegExp>
   endpointOverrides?: EndpointOverrides[]
@@ -416,6 +417,25 @@ const config: ConfigFile = {
   },
 }
 ```
+
+#### Separate types file
+
+:::info
+`outputTypesFile` requires `@rtk-query/codegen-openapi` 2.3.0 or later.
+:::
+
+By default, the generated types are written to `outputFile` together with the endpoints. Setting `outputTypesFile` writes every generated type (schema types, enums, regex constants and the endpoint argument and response types) to that file instead, and the `outputFile` imports the types it needs from it. This lets you import the types without also importing the endpoint injection.
+
+```ts no-transpile title="openapi-config.ts"
+const config: ConfigFile = {
+  schemaFile: 'https://petstore3.swagger.io/api/v3/openapi.json',
+  apiFile: './src/store/emptyApi.ts',
+  outputFile: './src/store/petApi.ts',
+  outputTypesFile: './src/store/petApi.types.ts',
+}
+```
+
+`outputTypesFile` can only be used together with `outputFile`. When using [`outputFiles`](#multiple-output-files), set it per output file; every output file needs its own types file.
 
 #### Custom HTTP resolver options
 

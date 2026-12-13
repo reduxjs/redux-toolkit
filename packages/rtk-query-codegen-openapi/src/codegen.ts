@@ -77,6 +77,38 @@ export function generateImportNode(pkg: string, namedImports: Record<string, str
 }
 
 /**
+ * Generates a type-only import declaration for `pkg`.
+ *
+ * @example
+ * <caption>Importing generated types</caption>
+ *
+ * ```ts
+ * generateTypeImportNode('./types', ['GetPetApiResponse', 'GetPetApiArg']);
+ * // import type { GetPetApiResponse, GetPetApiArg } from './types';
+ * ```
+ *
+ * @param pkg - The module specifier to import from.
+ * @param names - The names of the types to import.
+ * @returns The import declaration node.
+ *
+ * @since 2.3.0
+ * @public
+ */
+export function generateTypeImportNode(pkg: string, names: string[]) {
+  return factory.createImportDeclaration(
+    undefined,
+    factory.createImportClause(
+      true,
+      undefined,
+      factory.createNamedImports(
+        names.map((name) => factory.createImportSpecifier(undefined, factory.createIdentifier(name)))
+      )
+    ),
+    factory.createStringLiteral(pkg)
+  );
+}
+
+/**
  * Generates the `const injectedRtkApi = ...` statement that injects the
  * generated endpoints into the imported base api.
  *

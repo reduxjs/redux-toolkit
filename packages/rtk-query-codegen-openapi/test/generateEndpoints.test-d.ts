@@ -29,3 +29,16 @@ describe('generateEndpoints return type narrowing', () => {
     expectTypeOf(generateEndpoints).toBeCallableWith(withOutputFile).returns.resolves.toBeVoid();
   });
 });
+
+describe('outputTypesFile', () => {
+  test('is accepted together with outputFile', () => {
+    expectTypeOf(generateEndpoints({ ...withOutputFile, outputTypesFile: './test/tmp/types.ts' })).toEqualTypeOf<
+      Promise<void>
+    >();
+  });
+
+  test('is rejected without outputFile', () => {
+    // @ts-expect-error `outputTypesFile` requires `outputFile`
+    generateEndpoints({ ...withoutOutputFile, outputTypesFile: './test/tmp/types.ts' });
+  });
+});
