@@ -44,6 +44,21 @@ describe('type tests', () => {
     expectTypeOf(named.data).toEqualTypeOf<Post>()
   })
 
+  test('data stays defined in every state the result can be in', () => {
+    const result = api.endpoints.getPost.useSuspenseQuery(1)
+    if (!result.isSuccess && !result.isError) {
+      // Refetching after a failed background refetch
+      expectTypeOf(result.isFetching).toEqualTypeOf<true>()
+      expectTypeOf(result.data).toEqualTypeOf<Post>()
+    }
+
+    const infinite = api.useSuspenseGetFeedInfiniteQuery('a')
+    if (!infinite.isSuccess && !infinite.isError) {
+      expectTypeOf(infinite.isFetching).toEqualTypeOf<true>()
+      expectTypeOf(infinite.data).toEqualTypeOf<InfiniteData<Post[], number>>()
+    }
+  })
+
   test('only skipToken allows undefined data', () => {
     const skipped = api.useSuspenseGetPostQuery(skipToken)
     expectTypeOf(skipped.data).toEqualTypeOf<Post | undefined>()

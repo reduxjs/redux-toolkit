@@ -67,16 +67,16 @@ When the request fails and there is no data for the arg, the hook throws the que
 
 If an error happens during a background refetch and data is already cached, the hook does not throw. The result has `isError: true` and the cached `data`, like `useQuery`.
 
-The failed cache entry keeps its error. If an error boundary resets and renders the component again, the hook would find the same error and throw it again. To retry, dispatch `api.util.resetQueryError(endpointName, arg)` from the boundary's reset handler. It starts a new request for that entry, so the hook suspends on that request instead of throwing.
+The failed cache entry keeps its error. If an error boundary resets and renders the component again, the hook would find the same error and throw it again. To retry, dispatch `api.util.resetQueryError(endpointName, arg)` from the boundary's reset handler. It starts a new request for that entry, so the hook suspends on that request instead of throwing. An entry that hasn't failed isn't refetched, so a reset handler can call it for every query under the boundary.
 
 ```tsx no-transpile title="Retrying from an error boundary"
 import { Suspense } from 'react'
 import { ErrorBoundary } from 'react-error-boundary'
-import { useDispatch } from 'react-redux'
+import { useAppDispatch } from './store/hooks'
 import { api } from './services/posts'
 
 function PostPage({ id }: { id: number }) {
-  const dispatch = useDispatch()
+  const dispatch = useAppDispatch()
   return (
     <ErrorBoundary
       // highlight-next-line
@@ -190,11 +190,15 @@ const store = configureStore({
 
 :::
 
+## `unstable__sideEffectsInRender`
+
+Don't use the Suspense hooks with an API created with `reactHooksModule({ unstable__sideEffectsInRender: true })`. With that option, the hook subscribes during render. When a request fails with no data, that subscription starts a new request before the hook can throw the error, so the error never reaches the error boundary. The Suspense hooks already start their request during render, so they don't need the option for server rendering.
+
 ## React 18 and React 19
 
 The Suspense hooks work with React 18 and React 19.
 
-- With React 19, the hook waits on the request with `use()`.
+- With React 19, the hook waits on the request with `use()`. It also calls `use()` on renders that already have data, with the same promise it suspended on, so React DevTools and the Performance tracks can show what the component was suspended by.
 - With React 18, the hook throws the request promise, which React 18 treats as a suspension.
 
 In both versions the component suspends, shows the fallback, and renders again when the request settles. The hook options and results are the same.

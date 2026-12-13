@@ -1391,7 +1391,8 @@ export type UseSuspenseQueryBaseOptions = {
   /**
    * How long, in seconds, the cache entry is kept after a suspended render
    * starts or joins a request and no component has subscribed yet.
-   * Defaults to the larger of the endpoint's `keepUnusedDataFor` and 30.
+   * Defaults to 30. The entry is kept for the larger of this value and the
+   * endpoint's `keepUnusedDataFor`.
    */
   retainFor?: number
 }
@@ -1410,6 +1411,18 @@ export type UseSuspenseQueryResult<
   | TSHelpersOverride<
       Extract<UseQueryStateDefaultResult<D>, { isError: true }>,
       { data: ResultTypeFrom<D> }
+    >
+  // Refetching after a failed background refetch: the entry keeps its data
+  // and error, and is neither `isSuccess` nor `isError` until it settles.
+  | TSHelpersOverride<
+      Extract<UseQueryStateDefaultResult<D>, { isError: true }>,
+      {
+        data: ResultTypeFrom<D>
+        isError: false
+        isSuccess: false
+        isLoading: false
+        isFetching: true
+      }
     >
 > &
   UseQuerySubscriptionResult<D>
@@ -1453,6 +1466,16 @@ export type UseSuspenseInfiniteQueryResult<
   | TSHelpersOverride<
       Extract<UseInfiniteQueryStateDefaultResult<D>, { isError: true }>,
       { data: InfiniteData<ResultTypeFrom<D>, PageParamFrom<D>> }
+    >
+  | TSHelpersOverride<
+      Extract<UseInfiniteQueryStateDefaultResult<D>, { isError: true }>,
+      {
+        data: InfiniteData<ResultTypeFrom<D>, PageParamFrom<D>>
+        isError: false
+        isSuccess: false
+        isLoading: false
+        isFetching: true
+      }
     >
 > &
   Pick<
@@ -1658,8 +1681,36 @@ const MIN_SUSPENSE_TIMER = 1
 /** Passed to `useDeferredValue` in place of the arg when `deferArg` is off. */
 const NOT_DEFERRED = Symbol('NOT_DEFERRED')
 
-/** Running requests a Suspense query hook has already asked to retain. */
-const retainedSuspenseRequests = new WeakSet<PromiseLike<unknown>>()
+/**
+ * Running requests a Suspense query hook has already asked to retain, with the
+ * longest `retainFor` (in seconds) passed to `initiate` for each.
+ */
+const retainedSuspenseRequests = new WeakMap<PromiseLike<unknown>, number>()
+
+/**
+ * The thenable a Suspense query hook passes to `use` for each settled `data`
+ * object: the request promise it suspended on, or an already fulfilled
+ * promise for data it never waited for. Passing the same thenable on every
+ * render lets React link the suspended render to the one that succeeded.
+ */
+const suspenseDataThenables = new WeakMap<object, PromiseLike<unknown>>()
+
+const canBeWeakMapKey = (value: unknown): value is object =>
+  (typeof value === 'object' && value !== null) || typeof value === 'function'
+
+function getSettledThenable(data: unknown): PromiseLike<unknown> {
+  const existing = canBeWeakMapKey(data)
+    ? suspenseDataThenables.get(data)
+    : undefined
+  if (existing) return existing
+  // React reads `status` and `value` and returns without suspending.
+  const thenable = Object.assign(Promise.resolve(data), {
+    status: 'fulfilled' as const,
+    value: data,
+  })
+  if (canBeWeakMapKey(data)) suspenseDataThenables.set(data, thenable)
+  return thenable
+}
 
 /**
  * Thrown when React resumes a suspended Suspense query hook but the cache
@@ -2217,7 +2268,16 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       suspendOn === 'data'
         ? result.data === undefined
         : result.currentData === undefined
-    if (!missing) return result
+    if (!missing) {
+      // Called on every render, not only while suspended, so React can follow
+      // the promise from suspending through the render that succeeds.
+      reactUse?.(
+        getSettledThenable(
+          suspendOn === 'data' ? result.data : result.currentData,
+        ),
+      )
+      return result
+    }
 
     // Query and infinite query endpoints share `initiate` and
     // `getRunningQuery`; the infinite query type also accepts
@@ -2226,17 +2286,21 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       InfiniteQueryDefinition<any, any, any, any, any>,
       any
     >
+    const retainSeconds = Math.max(retainFor, MIN_SUSPENSE_TIMER)
     let promise: PromiseLike<unknown> | undefined = dispatch(
       endpoint.getRunningQuery(effectiveArg),
     )
-    if (!promise || !retainedSuspenseRequests.has(promise)) {
+    if (
+      !promise ||
+      (retainedSuspenseRequests.get(promise) ?? 0) < retainSeconds
+    ) {
       // Starts the request, or joins the running one. Joining still goes
       // through `initiate` so the cache entry is retained for `retainFor`
       // whoever started the request.
       dispatch(
         endpoint.initiate(effectiveArg, {
           subscribe: false,
-          retainFor: Math.max(retainFor, MIN_SUSPENSE_TIMER),
+          retainFor: retainSeconds,
           initialPageParam: baseOptions.initialPageParam,
         }),
       )
@@ -2247,7 +2311,23 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       // already settled, here with no data. Suspending on the promise it
       // returned would retry forever, since each call returns a new one.
       if (!promise) throw new SuspenseResolvedWithoutDataError(endpointName)
-      retainedSuspenseRequests.add(promise)
+      if (reactUse && !retainedSuspenseRequests.has(promise)) {
+        const requestPromise = promise
+        // The promise resolves with the entry state right after the request
+        // settled, so its `data` is the object the next render reads.
+        requestPromise.then(
+          (state) => {
+            const { data } = (state ?? {}) as { data?: unknown }
+            if (canBeWeakMapKey(data))
+              suspenseDataThenables.set(data, requestPromise)
+          },
+          () => {},
+        )
+      }
+      retainedSuspenseRequests.set(
+        promise,
+        Math.max(retainedSuspenseRequests.get(promise) ?? 0, retainSeconds),
+      )
     }
 
     if (!reactUse) throw promise

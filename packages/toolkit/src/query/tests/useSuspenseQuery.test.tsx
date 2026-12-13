@@ -485,9 +485,36 @@ describe('useSuspenseQuery', () => {
     await t.settle(1, 'data')
     expect(t.getEntry(1).isSuccess).toBe(true)
     // retainFor values under one second are raised to one second
-    await act(() => tick(500))
+    await act(() => tick(100))
     expect(t.getEntry(1).isSuccess).toBe(true)
-    await act(() => tick(700))
+    await act(() => tick(1100))
+    expect(t.getEntry(1).isUninitialized).toBe(true)
+  })
+
+  test('a reader joining with a longer retainFor extends the retention', async () => {
+    const t = setup({ keepUnusedDataFor: 0.05 })
+    function RetainView({ retainFor }: { retainFor: number }) {
+      const { data } = t.api.endpoints.getPost.useSuspenseQuery(1, {
+        retainFor,
+      })
+      return <div data-testid="post">{data.title}</div>
+    }
+    const { unmount } = await t.render(
+      <>
+        <Suspense fallback={<div>fallback</div>}>
+          <RetainView retainFor={1} />
+        </Suspense>
+        <Suspense fallback={<div>fallback</div>}>
+          <RetainView retainFor={2} />
+        </Suspense>
+      </>,
+    )
+    expect(t.calls).toEqual([1])
+    unmount()
+    await t.settle(1, 'data')
+    await act(() => tick(1300))
+    expect(t.getEntry(1).isSuccess).toBe(true)
+    await act(() => tick(900))
     expect(t.getEntry(1).isUninitialized).toBe(true)
   })
 
@@ -626,6 +653,31 @@ describe('useSuspenseQuery', () => {
     await t.settle(1, 'data')
     expect((await screen.findByTestId('post')).textContent).toBe('post 1')
     expect(t.calls).toEqual([1, 1])
+  })
+
+  test('resetQueryError does not refetch an entry that has data', async () => {
+    const t = setup()
+    const query = t.store.dispatch(t.api.endpoints.getPost.initiate(1))
+    await t.settle(1, 'data')
+    await query
+    const reset = await t.store.dispatch(
+      t.api.util.resetQueryError('getPost', 1),
+    )
+    await act(() => tick(20))
+    expect(reset.data).toEqual({ id: 1, title: 'post 1' })
+    expect(t.calls).toEqual([1])
+    query.unsubscribe()
+  })
+
+  test('resetQueryError does not refetch infinite query pages that loaded', async () => {
+    const t = setup()
+    const query = t.store.dispatch(t.api.endpoints.getFeed.initiate('a'))
+    await t.settle('a:0', 'data')
+    await query
+    await t.store.dispatch(t.api.util.resetQueryError('getFeed', 'a'))
+    await act(() => tick(20))
+    expect(t.calls).toEqual(['a:0'])
+    query.unsubscribe()
   })
 
   test('skipToken does not suspend', async () => {

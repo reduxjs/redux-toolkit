@@ -237,8 +237,10 @@ export type ApiUtil<
 
   /**
    * A thunk that (if dispatched) refetches the query identified by
-   * `endpointName` and `arg` without adding a subscription, and returns the
-   * running query.
+   * `endpointName` and `arg` if its last request failed, without adding a
+   * subscription, and returns the running query. An entry that has not failed
+   * is not refetched: it returns the request that is already running, or the
+   * cached result.
    *
    * Use it from an error boundary's reset handler so that a Suspense query hook
    * that threw the cached error suspends on a new request instead of
@@ -831,13 +833,17 @@ export const coreModule = ({
 
     const resetQueryError =
       (endpointName: string, arg: unknown) =>
-      (dispatch: ThunkDispatch<any, any, UnknownAction>) => {
+      (
+        dispatch: ThunkDispatch<any, any, UnknownAction>,
+        getState: () => ApiRootState<any, string, string>,
+      ) => {
         const endpoint = api.endpoints[endpointName] as ApiEndpointQuery<
           QueryDefinition<any, any, any, any>,
           any
         >
+        const { isError } = endpoint.select(arg)(getState())
         return dispatch(
-          endpoint.initiate(arg, { subscribe: false, forceRefetch: true }),
+          endpoint.initiate(arg, { subscribe: false, forceRefetch: isError }),
         )
       }
 

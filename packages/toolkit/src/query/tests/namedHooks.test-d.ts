@@ -123,6 +123,8 @@ describe('named hook keys', () => {
     expectTypeOf(injected.useGetPagesInfiniteQuery).toEqualTypeOf(
       injected.endpoints.getPages.useInfiniteQuery,
     )
+    expectTypeOf(injected.useSuspenseGetBQuery).not.toBeAny()
+    expectTypeOf(injected.useSuspenseGetPagesInfiniteQuery).not.toBeAny()
     expectTypeOf(injected.useSuspenseGetBQuery).toEqualTypeOf(
       injected.endpoints.getB.useSuspenseQuery,
     )
