@@ -49,6 +49,14 @@ export type {
   TypedUseMutationStateOptions,
   UseInfiniteQueryStateDefaultResult,
   UseQueryStateDefaultResult,
+  SuspendOn,
+  TypedUseSuspenseQuery,
+  TypedUseSuspenseInfiniteQuery,
+  UseSuspenseQueryOptions,
+  UseSuspenseQueryResult,
+  UseSuspenseInfiniteQueryOptions,
+  UseSuspenseInfiniteQueryResult,
 } from './buildHooks'
+export { SuspenseResolvedWithoutDataError } from './buildHooks'
 export { UNINITIALIZED_VALUE } from './constants'
 export { createApi, reactHooksModule, reactHooksModuleName }

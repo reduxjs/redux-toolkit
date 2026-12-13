@@ -163,6 +163,7 @@ const sidebars = {
               collapsed: false,
               items: [
                 'rtk-query/usage/conditional-fetching',
+                'rtk-query/usage/suspense',
                 'rtk-query/usage/manual-cache-updates',
                 'rtk-query/usage/error-handling',
                 'rtk-query/usage/pagination',
