@@ -228,9 +228,14 @@ export type ApiUtil<
     endpointName: EndpointName,
     arg: QueryArgFromAnyQueryDefinition<Definitions, EndpointName>,
   ): ThunkWithReturnValue<
-    | QueryActionCreatorResult<Definitions[EndpointName] & { type: 'query' }>
+    | QueryActionCreatorResult<
+        Extract<Definitions[EndpointName], QueryDefinition<any, any, any, any>>
+      >
     | InfiniteQueryActionCreatorResult<
-        Definitions[EndpointName] & { type: 'infinitequery' }
+        Extract<
+          Definitions[EndpointName],
+          InfiniteQueryDefinition<any, any, any, any, any>
+        >
       >
     | undefined
   >
@@ -250,7 +255,10 @@ export type ApiUtil<
     fixedCacheKeyOrRequestId: string,
   ): ThunkWithReturnValue<
     | MutationActionCreatorResult<
-        Definitions[EndpointName] & { type: 'mutation' }
+        Extract<
+          Definitions[EndpointName],
+          MutationDefinition<any, any, any, any>
+        >
       >
     | undefined
   >
