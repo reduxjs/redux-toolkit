@@ -911,6 +911,112 @@ export async function generateApi(
     }
 
     /**
+     * Determines how an array or object header parameter has to be
+     * serialized into a header value. The `simple` style is the only style
+     * OpenAPI allows for header parameters, so arrays are comma-joined with
+     * or without `explode`, while objects are either flattened to
+     * `key,value,key,value` (`explode: false`, the default) or rendered as
+     * `key=value` pairs (`explode: true`).
+     *
+     * @param param - The parameter to classify.
+     * @returns The serialization to apply, or `undefined` for primitive header parameters, which are sent unchanged.
+     *
+     * @internal
+     */
+    function getHeaderSerialization(param: QueryArgDefinition) {
+      if (param.origin !== 'param' || param.param.in !== 'header') return undefined;
+      const schema = param.param.schema;
+      if (!schema) return undefined;
+      // resolve `$ref` schemas (and ignore a `null` member of a 3.1 type array) so referenced array/object types are classified by their target
+      const resolved = resolve(schema, ctx) as { type?: unknown } | undefined;
+      if (!resolved || typeof resolved !== 'object') return undefined;
+      const rawType = Array.isArray(resolved.type) ? resolved.type.find((type) => type !== 'null') : resolved.type;
+      const type =
+        typeof rawType === 'string'
+          ? rawType
+          : 'items' in resolved
+            ? 'array'
+            : 'properties' in resolved
+              ? 'object'
+              : undefined;
+      if (type === 'array') return 'array' as const;
+      if (type === 'object') return param.param.explode ? ('object-explode' as const) : ('object-flatten' as const);
+      return undefined;
+    }
+
+    /**
+     * Builds the inline expression that serializes an array or object header
+     * value to a string, following the `encodeQueryParams` pattern of
+     * guarding with `!= null` so an absent value stays `undefined` - and is
+     * then dropped by `fetchBaseQuery` - instead of becoming the string
+     * `"null"` or `"undefined"`. The resulting `string | undefined` is
+     * assignable to `FetchArgs['headers']`.
+     *
+     * @param value - The expression producing the raw header value.
+     * @param serialization - How to serialize the value, per {@linkcode getHeaderSerialization}.
+     * @returns The conditional expression producing the serialized header value.
+     *
+     * @internal
+     */
+    function serializeHeaderValue(
+      value: ts.Expression,
+      serialization: NonNullable<ReturnType<typeof getHeaderSerialization>>
+    ) {
+      const identifier = (name: string) => factory.createIdentifier(name);
+      const call = (callee: ts.Expression, args: ts.Expression[]) =>
+        factory.createCallExpression(callee, undefined, args);
+      const methodCall = (object: ts.Expression, method: string, args: ts.Expression[]) =>
+        call(factory.createPropertyAccessExpression(object, identifier(method)), args);
+      const stringify = (expr: ts.Expression) => call(identifier('String'), [expr]);
+      const arrow = (parameter: string, body: ts.Expression) =>
+        factory.createArrowFunction(
+          undefined,
+          undefined,
+          [
+            factory.createParameterDeclaration(
+              undefined,
+              undefined,
+              identifier(parameter),
+              undefined,
+              undefined,
+              undefined
+            ),
+          ],
+          undefined,
+          factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
+          body
+        );
+      const join = (expr: ts.Expression) => methodCall(expr, 'join', [factory.createStringLiteral(',')]);
+      const entryKey = factory.createElementAccessExpression(identifier('entry'), factory.createNumericLiteral('0'));
+      const entryValue = factory.createElementAccessExpression(identifier('entry'), factory.createNumericLiteral('1'));
+      const pair = (separator: string) =>
+        factory.createBinaryExpression(
+          factory.createBinaryExpression(entryKey, ts.SyntaxKind.PlusToken, factory.createStringLiteral(separator)),
+          ts.SyntaxKind.PlusToken,
+          stringify(entryValue)
+        );
+
+      const entries = call(factory.createPropertyAccessExpression(identifier('Object'), identifier('entries')), [
+        value,
+      ]);
+
+      const serialized =
+        serialization === 'array'
+          ? join(methodCall(value, 'map', [arrow('item', stringify(identifier('item')))]))
+          : serialization === 'object-explode'
+            ? join(methodCall(entries, 'map', [arrow('entry', pair('='))]))
+            : join(methodCall(entries, 'map', [arrow('entry', pair(','))]));
+
+      return factory.createConditionalExpression(
+        factory.createBinaryExpression(value, ts.SyntaxKind.ExclamationEqualsToken, factory.createNull()),
+        undefined,
+        serialized,
+        undefined,
+        identifier('undefined')
+      );
+    }
+
+    /**
      * Builds one property of the request object - `params`, `headers` or
      * `cookies` - from a group of parameters, keyed by each parameter's
      * original schema name rather than its generated one.
@@ -927,8 +1033,11 @@ export async function generateApi(
       const properties = parameters.map((param) => {
         const value = isFlatArg ? rootObject : accessProperty(rootObject, param.name);
 
-        const encodedValue =
-          encodeQueryParams && param.param?.in === 'query'
+        const headerSerialization = propertyName === 'headers' ? getHeaderSerialization(param) : undefined;
+
+        const encodedValue = headerSerialization
+          ? serializeHeaderValue(value, headerSerialization)
+          : encodeQueryParams && param.param?.in === 'query'
             ? factory.createConditionalExpression(
                 factory.createBinaryExpression(value, ts.SyntaxKind.ExclamationEqualsToken, factory.createNull()),
                 undefined,
