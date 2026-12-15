@@ -227,7 +227,7 @@ function defaultTransformResponse(baseQueryReturnValue: unknown) {
   return baseQueryReturnValue
 }
 
-function isThenable<T>(value: MaybePromise<T>): value is PromiseLike<T> {
+export function isThenable<T>(value: MaybePromise<T>): value is PromiseLike<T> {
   if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
     return false
   }
@@ -670,6 +670,9 @@ export function buildThunks<
 
     const isQuery = arg.type === ENDPOINT_QUERY
     const forceQueryFn = isQuery ? arg[forceQueryFnSymbol] : undefined
+    // Hydrated values were validated by `hydrate` and are already final,
+    // so the request schemas don't run on them here.
+    const isHydrate = isQuery && arg.startReason === 'hydrate'
 
     try {
       let transformResponse: TransformCallback = defaultTransformResponse
@@ -730,7 +733,11 @@ export function buildThunks<
         const { extraOptions, argSchema, rawResponseSchema, responseSchema } =
           endpointDefinition
 
-        if (argSchema && !shouldSkip(skipSchemaValidation, 'arg')) {
+        if (
+          argSchema &&
+          !isHydrate &&
+          !shouldSkip(skipSchemaValidation, 'arg')
+        ) {
           finalQueryArg = await parseWithSchema(
             argSchema,
             finalQueryArg,
@@ -803,6 +810,7 @@ export function buildThunks<
 
         if (
           rawResponseSchema &&
+          !isHydrate &&
           !shouldSkip(skipSchemaValidation, 'rawResponse')
         ) {
           data = await parseWithSchema(
@@ -819,7 +827,11 @@ export function buildThunks<
           finalQueryArg,
         )
 
-        if (responseSchema && !shouldSkip(skipSchemaValidation, 'response')) {
+        if (
+          responseSchema &&
+          !isHydrate &&
+          !shouldSkip(skipSchemaValidation, 'response')
+        ) {
           transformedResponse = await parseWithSchema(
             responseSchema,
             transformedResponse,
@@ -970,6 +982,7 @@ export function buildThunks<
         try {
           if (
             rawErrorResponseSchema &&
+            !isHydrate &&
             !shouldSkip(skipSchemaValidation, 'rawErrorResponse')
           ) {
             value = await parseWithSchema(
@@ -994,6 +1007,7 @@ export function buildThunks<
           )
           if (
             errorResponseSchema &&
+            !isHydrate &&
             !shouldSkip(skipSchemaValidation, 'errorResponse')
           ) {
             transformedErrorResponse = await parseWithSchema(
@@ -1111,6 +1125,18 @@ In the case of an unhandled error, no tags will be "provided" or "invalidated".`
         // In order for `upsertQueryData` to successfully run while an existing request is in flight,
         /// we have to check for that first, otherwise `queryThunk` will bail out and not run at all.
         if (isUpsertQuery(queryThunkArg)) {
+          // A hydrated entry never replaces a request this client started
+          if (queryThunkArg.startReason === 'hydrate') {
+            const runtime = getRuntimeForState(getState)
+            return !(
+              runtime &&
+              findRunningRequest(
+                runtime,
+                queryThunkArg.queryCacheKey,
+                requestState,
+              )
+            )
+          }
           return true
         }
 

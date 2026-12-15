@@ -214,6 +214,28 @@ function areTagsEqual(
 
 const initialState = {} as any
 
+/**
+ * A settled hydrated entry after validation, ready to write into the cache.
+ */
+export type ProcessedHydratedEntry = {
+  queryDescription: QueryThunkArg
+  status: typeof STATUS_FULFILLED | typeof STATUS_REJECTED
+  hasData: boolean
+  data?: unknown
+  error?: unknown
+  startedTimeStamp?: number
+  fulfilledTimeStamp?: number
+  providedTags: readonly FullTagDescription<string>[]
+}
+
+type HydratedEntriesMeta = {
+  RTK_autoBatch: boolean
+  requestId: string
+  timestamp: number
+  runLifecycles: boolean
+  retainFor: number
+}
+
 type UpsertEntriesMeta = {
   RTK_autoBatch: boolean
   requestId: string
@@ -282,7 +304,11 @@ export function buildSlice({
       // `upsertQuery` **updates** keep the current status and `requestId`.
       // The rejected reducer ignores an upsert's rejection because of the
       // `requestId` mismatch, so writing `pending` would never be undone.
-      const isUpsertUpdate = upserting && substate.requestId
+      // A hydrated pending entry takes over the entry, like a refetch, so
+      // that `getRunningQuery` returns its promise and a hydrated error is
+      // written as the entry's current state.
+      const isUpsertUpdate =
+        upserting && substate.requestId && arg.startReason !== 'hydrate'
       if (!isUpsertUpdate) {
         substate.status = STATUS_PENDING
         substate.requestId = meta.requestId
@@ -326,7 +352,11 @@ export function buildSlice({
     updateQuerySubstateIfExists(draft, meta.arg.queryCacheKey, (substate) => {
       if (substate.requestId !== meta.requestId && !upserting) return
       substate.status = STATUS_FULFILLED
-      if (!isIgnoredRequest(substate, meta.seq)) {
+      if (meta.arg.startReason === 'hydrate') {
+        // Hydrated data is the server's final cache value, so `merge` does
+        // not run on it.
+        writeHydratedData(substate, meta.arg.endpointName, payload)
+      } else if (!isIgnoredRequest(substate, meta.seq)) {
         writeCacheData(substate, meta, payload)
       }
       delete substate.error
@@ -371,15 +401,23 @@ export function buildSlice({
         substate.data = payload
       }
     } else {
-      // Assign or safely update the cache data.
-      substate.data =
-        (definitions[meta.arg.endpointName].structuralSharing ?? true)
-          ? copyWithStructuralSharing(
-              isDraft(substate.data) ? original(substate.data) : substate.data,
-              payload,
-            )
-          : payload
+      writeHydratedData(substate, meta.arg.endpointName, payload)
     }
+  }
+
+  function writeHydratedData(
+    substate: QuerySubState<any> | InfiniteQuerySubState<any>,
+    endpointName: string,
+    payload: unknown,
+  ) {
+    // Assign or safely update the cache data.
+    substate.data =
+      (definitions[endpointName].structuralSharing ?? true)
+        ? copyWithStructuralSharing(
+            isDraft(substate.data) ? original(substate.data) : substate.data,
+            payload,
+          )
+        : payload
   }
 
   const querySlice = createSlice({
@@ -544,6 +582,54 @@ export function buildSlice({
         prepare: prepareAutoBatched<
           QuerySubstateIdentifier & { patches: readonly Patch[] }
         >(),
+      },
+      queriesHydrated: {
+        reducer(
+          draft,
+          action: PayloadAction<
+            ProcessedHydratedEntry[],
+            string,
+            HydratedEntriesMeta
+          >,
+        ) {
+          for (const entry of action.payload) {
+            const { queryDescription: arg } = entry
+            const substate = (draft[arg.queryCacheKey] ??= {
+              status: STATUS_UNINITIALIZED,
+              endpointName: arg.endpointName,
+            }) as QuerySubState<any>
+            substate.status = entry.status
+            substate.requestId = action.meta.requestId
+            if (arg.originalArgs !== undefined) {
+              substate.originalArgs = arg.originalArgs
+            }
+            substate.startedTimeStamp =
+              entry.startedTimeStamp ?? action.meta.timestamp
+            if (entry.hasData) {
+              writeHydratedData(substate, arg.endpointName, entry.data)
+            }
+            if (entry.status === STATUS_FULFILLED) {
+              delete substate.error
+              substate.fulfilledTimeStamp =
+                entry.fulfilledTimeStamp ?? action.meta.timestamp
+            } else {
+              substate.error = entry.error as any
+            }
+          }
+        },
+        prepare(
+          entries: ProcessedHydratedEntry[],
+          options: { runLifecycles: boolean; retainFor: number },
+        ) {
+          const meta: HydratedEntriesMeta = {
+            [SHOULD_AUTOBATCH]: true,
+            requestId: nanoid(),
+            timestamp: Date.now(),
+            runLifecycles: options.runLifecycles,
+            retainFor: options.retainFor,
+          }
+          return { payload: entries, meta }
+        },
       },
     },
     extraReducers(builder) {
@@ -756,6 +842,20 @@ export function buildSlice({
         )
         .addMatcher(
           querySlice.actions.cacheEntriesUpserted.match,
+          (draft, action) => {
+            invalidationSlice.caseReducers.updateProvidedBy(
+              draft,
+              invalidationSlice.actions.updateProvidedBy(
+                action.payload.map(({ queryDescription, providedTags }) => ({
+                  queryCacheKey: queryDescription.queryCacheKey,
+                  providedTags,
+                })),
+              ),
+            )
+          },
+        )
+        .addMatcher(
+          querySlice.actions.queriesHydrated.match,
           (draft, action) => {
             invalidationSlice.caseReducers.updateProvidedBy(
               draft,
