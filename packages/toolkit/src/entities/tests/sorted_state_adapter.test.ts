@@ -623,6 +623,33 @@ describe('Sorted State Adapter', () => {
     })
   })
 
+  it('should not mutate a frozen entity when upsertMany adds it and then applies changes to it', () => {
+    const withUpserts = adapter.upsertMany(state, [
+      TheGreatGatsby,
+      { ...TheGreatGatsby, title: 'Zack' },
+    ])
+
+    expect(withUpserts).toEqual({
+      ids: [TheGreatGatsby.id],
+      entities: {
+        [TheGreatGatsby.id]: { ...TheGreatGatsby, title: 'Zack' },
+      },
+    })
+    expect(TheGreatGatsby.title).toBe('The Great Gatsby')
+  })
+
+  it('should not mutate an entity added earlier in the same reducer when updating it', () => {
+    const book = { ...TheGreatGatsby }
+
+    const result = createNextState(state, (draft) => {
+      adapter.addOne(draft, book)
+      adapter.updateOne(draft, { id: book.id, changes: { title: 'Zack' } })
+    })
+
+    expect(result.entities[book.id]).toEqual({ ...book, title: 'Zack' })
+    expect(book.title).toBe('The Great Gatsby')
+  })
+
   it('should let you add a new entity in the state with setOne() and keep the sorting', () => {
     const withMany = adapter.setAll(state, [AnimalFarm, TheHobbit])
     const withOneMore = adapter.setOne(withMany, TheGreatGatsby)

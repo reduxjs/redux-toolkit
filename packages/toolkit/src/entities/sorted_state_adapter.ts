@@ -6,6 +6,7 @@ import type {
   EntityId,
   DraftableEntityState,
 } from './models'
+import { isDraft } from '../immerImports'
 import { createStateOperator } from './state_adapter'
 import { createUnsortedStateAdapter } from './unsorted_state_adapter'
 import {
@@ -157,8 +158,11 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
 
       appliedUpdates = true
 
-      Object.assign(entity, update.changes)
-      const newId = selectId(entity)
+      // An entity added earlier in this draft is the caller's object, not a draft
+      const updated: T = isDraft(entity)
+        ? Object.assign(entity, update.changes)
+        : Object.assign({}, entity, update.changes)
+      const newId = selectId(updated)
 
       if (update.id !== newId) {
         // We do support the case where updates can change an item's ID.
@@ -167,8 +171,8 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
         delete (state.entities as Record<Id, T>)[update.id]
         const oldIndex = (state.ids as Id[]).indexOf(update.id)
         state.ids[oldIndex] = newId
-        ;(state.entities as Record<Id, T>)[newId] = entity
       }
+      ;(state.entities as Record<Id, T>)[newId] = updated
     }
 
     if (appliedUpdates) {
