@@ -5,7 +5,7 @@ import { formatProdErrorMessage } from './formatProdErrorMessage'
 export * from 'redux'
 export { freeze, original } from 'immer'
 export { createNextState, current, isDraft } from './immerImports'
-export type { Draft, WritableDraft } from './draftTypes'
+export type { Draft, WritableDraft, WritableNonArrayDraft } from './draftTypes'
 export {
   immerAdapter,
   immerAdapterWithPatches,

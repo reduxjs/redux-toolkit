@@ -26,6 +26,7 @@ import {
   type QueryDefinition,
   type ResultTypeFrom,
 } from '../endpointDefinitions'
+import type { MaybePromise } from '../tsHelpers'
 import { filterNullishValues } from '../utils'
 import { skipToken } from '../utils/skipToken'
 import {
@@ -60,6 +61,7 @@ import {
   attachRequestPromise,
   findRunningRequest,
   finishRequest,
+  getKeyRequest,
 } from './buildMiddleware/runtime'
 
 export type BuildInitiateApiEndpointQuery<
@@ -127,14 +129,16 @@ export type StartQueryActionCreatorOptions = {
    * Keeps the cache entry for at least this many seconds after its last
    * subscriber leaves, or after this request settles when nothing
    * subscribes. The entry is kept for `max(keepUnusedDataFor, retainFor)`.
-   * Values under 1 second are raised to 1 second.
+   * Values under 1 second are raised to 1 second. The time is counted once:
+   * later subscribers that leave after it has passed only get
+   * `keepUnusedDataFor`.
    *
    * Useful for `subscribe: false` prefetches, which would otherwise be
    * removed after `keepUnusedDataFor` even if a component is about to
    * subscribe.
    */
   retainFor?: number
-  [forceQueryFnSymbol]?: () => QueryReturnValue
+  [forceQueryFnSymbol]?: () => MaybePromise<QueryReturnValue>
   [startReasonSymbol]?: QueryStartReason
 }
 
@@ -363,8 +367,18 @@ export function buildInitiate({
   context: ApiContext<EndpointDefinitions>
   getRuntime: (dispatch: Dispatch) => StoreRuntime | undefined
 }) {
-  const getRunningQuery = (dispatch: Dispatch, queryCacheKey: string) =>
-    getRuntime(dispatch)?.queries.get(queryCacheKey)?.request?.promise
+  const getRunningQuery = (
+    dispatch: Dispatch,
+    getState: () => unknown,
+    queryCacheKey: string,
+  ) => {
+    const runtime = getRuntime(dispatch)
+    if (!runtime) return undefined
+    const entry = (
+      getState() as ApiRootState<EndpointDefinitions, string, string>
+    )[api.reducerPath]?.queries[queryCacheKey]
+    return getKeyRequest(runtime, queryCacheKey, entry)?.promise
+  }
   const getRunningMutations = (dispatch: Dispatch) =>
     getRuntime(dispatch)?.runningMutations
   const checkedStores = new WeakSet<Dispatch>()
@@ -386,14 +400,14 @@ export function buildInitiate({
   }
 
   function getRunningQueryThunk(endpointName: string, queryArgs: any) {
-    return (dispatch: Dispatch) => {
+    return (dispatch: Dispatch, getState: () => unknown) => {
       const endpointDefinition = getEndpointDefinition(context, endpointName)
       const queryCacheKey = serializeQueryArgs({
         queryArgs,
         endpointDefinition,
         endpointName,
       })
-      return getRunningQuery(dispatch, queryCacheKey) as
+      return getRunningQuery(dispatch, getState, queryCacheKey) as
         | QueryActionCreatorResult<never>
         | InfiniteQueryActionCreatorResult<never>
         | undefined
@@ -440,10 +454,11 @@ export function buildInitiate({
   }
 
   function getRunningQueriesThunk() {
-    return (dispatch: Dispatch) => {
+    return (dispatch: Dispatch, getState: () => unknown) => {
       const running: RunningQuery[] = []
-      for (const record of getRuntime(dispatch)?.queries.values() ?? []) {
-        if (record.request?.promise) running.push(record.request.promise)
+      for (const key of getRuntime(dispatch)?.queries.keys() ?? []) {
+        const promise = getRunningQuery(dispatch, getState, key)
+        if (promise) running.push(promise)
       }
       return running
     }
@@ -580,9 +595,11 @@ You must add the middleware for RTK-Query to function correctly!`,
             ? undefined
             : findRunningRequest(runtime, queryCacheKey, stateAfter))
 
-        // A removed entry aborts its request with the removal reason
+        // A removed entry aborts its request with the removal reason. Look the
+        // request up instead of closing over it: its settled outcome holds a
+        // whole state, and callers often keep the result long after.
         const abortRequest = ownRequest
-          ? () => abort(ownRequest.removed)
+          ? () => abort(runtime?.requests.get(requestId)?.removed)
           : abort
 
         const selectOutcome = ({ state, removed }: RequestOutcome) => {
@@ -596,9 +613,9 @@ You must add the middleware for RTK-Query to function correctly!`,
         }
 
         const statePromise: AnyActionCreatorResult = Object.assign(
-          (forceQueryFn
-            ? // a query has been forced (upsertQueryData)
-              // -> we want to resolve it once data has been written with the data that will be written
+          (forceQueryFn && !ownRequest
+            ? // an upsertQueryData in a store without the middleware
+              // -> resolve once its own data has been written
               thunkResult.then(selectFromState)
             : request
               ? // resolve with the state right after this request settled,
@@ -663,12 +680,7 @@ You must add the middleware for RTK-Query to function correctly!`,
         )
 
         if (runtime && ownRequest) {
-          attachRequestPromise(
-            runtime,
-            requestId,
-            forceQueryFn ? undefined : statePromise,
-            abortRequest,
-          )
+          attachRequestPromise(runtime, requestId, statePromise)
           // The middleware finishes the request; this covers stores where its
           // handlers do not run, so the request cannot stay registered
           const finish = () => finishRequest(runtime, requestId, getState())

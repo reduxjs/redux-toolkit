@@ -46,3 +46,6 @@ autoInstallPeers: false
 # `@rtk-query/codegen-openapi` devDepends on `@reduxjs/toolkit@^1.6.0` and must
 # get the published 1.x from the registry, not the local 2.x workspace.
 linkWorkspacePackages: false
+
+minimumReleaseAgeExclude:
+  - immer@11.2.14

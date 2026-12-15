@@ -2154,6 +2154,34 @@ describe('infinite query page fetching and refetching', () => {
     first.unsubscribe()
   })
 
+  test.each(['refetch', 'forward fetch'])(
+    'a %s after a failed first page starts from the initialPageParam the query was started with',
+    async (request) => {
+      const { api, store, requestedParams, getPageParams } = makeInfiniteApi({
+        failOnHit: 1,
+      })
+
+      const first = store.dispatch(
+        api.endpoints.pages.initiate('x', { initialPageParam: 5 }),
+      )
+      await first
+      expect(requestedParams).toEqual([5])
+
+      if (request === 'refetch') {
+        await first.refetch()
+      } else {
+        await store.dispatch(
+          api.endpoints.pages.initiate('x', { direction: 'forward' }),
+        )
+      }
+
+      expect(requestedParams).toEqual([5, 5])
+      expect(getPageParams()).toEqual([5])
+
+      first.unsubscribe()
+    },
+  )
+
   test('hasNextPage is computed when selecting, and memoized while the cache entry is unchanged', async () => {
     const { api, store, getNextPageParam } = makeInfiniteApi()
 
@@ -2204,5 +2232,34 @@ describe('infinite query page fetching and refetching', () => {
     expect(getPageParams()).toEqual([1, 2, 3, 4, 5])
 
     promise.unsubscribe()
+  })
+
+  test('upsertQueryData replaces an existing entry that has several cached pages', async () => {
+    const { api, store, requestedParams, getPageParams, getPages } =
+      makeInfiniteApi()
+
+    const first = store.dispatch(api.endpoints.pages.initiate('x'))
+    await first
+    await store.dispatch(
+      api.endpoints.pages.initiate('x', { direction: 'forward' }),
+    )
+    await store.dispatch(
+      api.endpoints.pages.initiate('x', { direction: 'forward' }),
+    )
+    expect(getPageParams()).toEqual([0, 1, 2])
+
+    requestedParams.length = 0
+    await store.dispatch(
+      api.util.upsertQueryData('pages', 'x', {
+        pages: [{ page: 10, hit: 0 }],
+        pageParams: [10],
+      }),
+    )
+
+    expect(requestedParams).toEqual([])
+    expect(getPages()).toEqual([{ page: 10, hit: 0 }])
+    expect(getPageParams()).toEqual([10])
+
+    first.unsubscribe()
   })
 })

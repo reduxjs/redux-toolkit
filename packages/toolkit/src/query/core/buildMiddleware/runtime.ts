@@ -73,10 +73,13 @@ export interface QueryKeyRecord {
   poll?: QueryPollState
   cacheLifecycle?: CacheLifecycle
   /**
-   * The longest `retainFor` (in seconds) any `initiate` asked for, kept until
-   * the entry is removed
+   * The longest `retainFor` (in seconds) any `initiate` asked for that has not
+   * started counting yet. It starts once nothing subscribes and no request
+   * runs, and moves to `retainUntil`.
    */
   retainFor?: number
+  /** Timestamp until which `retainFor` keeps the entry */
+  retainUntil?: number
 }
 
 export interface StoreRuntime {
@@ -93,6 +96,18 @@ export interface StoreRuntime {
   invalidatedRequestIds: Set<string>
   pendingRequestIds: Set<string>
   pendingTagInvalidations: FullTagDescription<string>[]
+  /** The highest `seq` of any started query or mutation */
+  lastSeq: number
+  /**
+   * `seq` of each running query request, for `invalidationBehavior: 'immediately'`
+   */
+  runningQuerySeqs: Map<string, number>
+  /**
+   * Tag invalidations that ran while queries were running, for
+   * `invalidationBehavior: 'immediately'`. `seq` is the `lastSeq` at the
+   * time, so an entry applies to requests that started at or before it.
+   */
+  invalidationLog: { seq: number; tags: FullTagDescription<string>[] }[]
   subscriptionSync: {
     /** Keys whose subscribers changed since the last sync to the store */
     changedKeys: Set<string>
@@ -136,6 +151,9 @@ export function createStoreRuntime(): StoreRuntime {
     invalidatedRequestIds: new Set(),
     pendingRequestIds: new Set(),
     pendingTagInvalidations: [],
+    lastSeq: 0,
+    runningQuerySeqs: new Map(),
+    invalidationLog: [],
     subscriptionSync: { changedKeys: new Set(), syncedKeys: new Set() },
     pendingPollingUpdates: { keys: new Set() },
     reset: () => resetStoreRuntime(runtime),
@@ -155,6 +173,8 @@ function resetStoreRuntime(runtime: StoreRuntime) {
   runtime.pendingRequestIds.clear()
   runtime.pendingTagInvalidations = []
   runtime.invalidatedRequestIds.clear()
+  runtime.runningQuerySeqs.clear()
+  runtime.invalidationLog = []
 
   const removedRequests: RunningRequest[] = []
   for (const request of runtime.requests.values()) {
@@ -203,7 +223,8 @@ export function pruneRecord(runtime: StoreRuntime, key: string) {
     !record.gc &&
     !record.poll &&
     !record.cacheLifecycle &&
-    !record.retainFor
+    !record.retainFor &&
+    !record.retainUntil
   ) {
     runtime.queries.delete(key)
   }
@@ -242,9 +263,10 @@ export function normalizeRecord(runtime: StoreRuntime, key: string) {
 }
 
 /**
- * Registers a request on `pending`. A forced `upsertQueryData` request only
- * registers when the key has no running request, because it does not replace
- * the running request's entry.
+ * Registers a request on `pending`. A forced `upsertQueryData` request that
+ * starts while the key has a running request does not replace it on the
+ * record, because it does not replace that request's entry. It is still
+ * tracked, so removing the entry settles and aborts it.
  */
 export function startRequest(
   runtime: StoreRuntime,
@@ -254,7 +276,7 @@ export function startRequest(
   direction?: InfiniteQueryDirection,
 ) {
   const record = ensureRecord(runtime, key)
-  if (isUpsert && record.request) return
+  const joinsRunningRequest = isUpsert && !!record.request
   let settle!: (outcome: RequestOutcome) => void
   const outcome = new Promise<RequestOutcome>((resolve) => {
     settle = resolve
@@ -268,26 +290,22 @@ export function startRequest(
     direction,
     outcome,
     settle,
-    promise: record.request?.promise,
+    promise: joinsRunningRequest ? undefined : record.request?.promise,
   }
   runtime.requests.set(requestId, request)
-  record.request = request
+  if (!joinsRunningRequest) record.request = request
 }
 
-/**
- * Returns the request `initiate` started, if it is still running. Without a
- * `promise` (`upsertQueryData`), the running query thunks do not list it.
- */
+/** Returns the request `initiate` started, if it is still running. */
 export function attachRequestPromise(
   runtime: StoreRuntime,
   requestId: string,
-  promise: RunningQuery | undefined,
-  abort: () => void,
+  promise: RunningQuery,
 ): RunningRequest | undefined {
   const request = runtime.requests.get(requestId)
   if (!request) return undefined
   request.promise = promise
-  request.abort = promise ? () => promise.abort() : abort
+  request.abort = () => promise.abort()
   // Removed while its `pending` was still being handled
   if (request.removed) request.abort()
   return request
@@ -299,20 +317,33 @@ function settleOutcome(request: RunningRequest, outcome: RequestOutcome) {
 }
 
 /**
+ * The record's running request. An `upsertQueryData` that updates an existing
+ * entry does not own the entry's request state, so it only counts while the
+ * entry it created is pending.
+ */
+export function getKeyRequest(
+  runtime: StoreRuntime,
+  key: string,
+  entry: { status: string } | undefined,
+): RunningRequest | undefined {
+  const request = runtime.queries.get(key)?.request
+  return request?.isUpsert && entry?.status !== 'pending' ? undefined : request
+}
+
+/**
  * The request a new `initiate` for this key joins. Between a request's
  * `fulfilled` or `rejected` and the reducer, only the still pending entry
- * points at it. An `upsertQueryData` that updates an existing entry leaves it
- * as it was, so it is only joined while the entry it created is pending.
+ * points at it.
  */
 export function findRunningRequest(
   runtime: StoreRuntime,
   key: string,
   entry: { status: string; requestId?: string } | undefined,
 ): RunningRequest | undefined {
-  const isPending = entry?.status === 'pending'
-  const request = runtime.queries.get(key)?.request
-  if (request) return request.isUpsert && !isPending ? undefined : request
-  if (!isPending || !entry.requestId) return undefined
+  if (runtime.queries.get(key)?.request) {
+    return getKeyRequest(runtime, key, entry)
+  }
+  if (entry?.status !== 'pending' || !entry.requestId) return undefined
   const settling = runtime.requests.get(entry.requestId)
   return settling?.key === key && !settling.removed ? settling : undefined
 }
@@ -376,13 +407,40 @@ export function retainRecord(
 }
 
 /**
+ * How many more seconds `retainFor` keeps the key. Once nothing subscribes and
+ * no request runs, a pending `retainFor` becomes a deadline counted from now,
+ * so later unsubscribes do not restart it.
+ */
+export function remainingRetainSeconds(
+  runtime: StoreRuntime,
+  key: string,
+): number {
+  const record = runtime.queries.get(key)
+  if (!record) return 0
+  const now = Date.now()
+  if (record.retainFor && !record.subscribers?.size && !record.request) {
+    record.retainUntil = Math.max(
+      record.retainUntil ?? 0,
+      now + record.retainFor * 1000,
+    )
+    record.retainFor = undefined
+  }
+  const fromDeadline = (record.retainUntil ?? 0) - now
+  if (record.retainUntil !== undefined && fromDeadline <= 0) {
+    record.retainUntil = undefined
+  }
+  return Math.max(record.retainFor ?? 0, fromDeadline / 1000, 0)
+}
+
+/**
  * Drops `retainFor` when the entry is kept forever anyway, so the record does
  * not outlive everything else on it.
  */
 export function releaseRetain(runtime: StoreRuntime, key: string) {
   const record = runtime.queries.get(key)
-  if (!record?.retainFor) return
+  if (!record?.retainFor && !record?.retainUntil) return
   record.retainFor = undefined
+  record.retainUntil = undefined
   normalizeRecord(runtime, key)
 }
 
@@ -461,6 +519,7 @@ function clearRecord(runtime: StoreRuntime, key: string) {
   record.cacheLifecycle = undefined
   record.request = undefined
   record.retainFor = undefined
+  record.retainUntil = undefined
   normalizeRecord(runtime, key)
   return cacheLifecycle
 }
