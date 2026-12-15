@@ -1,6 +1,7 @@
 import { configureStore } from '@reduxjs/toolkit'
 import type {
   InfiniteQueryActionCreatorResult,
+  MutationActionCreatorResult,
   QueryActionCreatorResult,
 } from '@reduxjs/toolkit/query'
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query'
@@ -17,6 +18,9 @@ const api = createApi({
         initialPageParam: 0,
         getNextPageParam: () => 1,
       },
+    }),
+    addPost: build.mutation<string, number>({
+      queryFn: () => ({ data: '' }),
     }),
   }),
 })
@@ -49,6 +53,50 @@ describe('type tests', () => {
         >
       | undefined
     >()
+  })
+
+  test('util.getRunningQueryThunk is typed per endpoint', async () => {
+    type PostDefinition =
+      (typeof api.endpoints.getPost)['Types']['QueryDefinition']
+    type PagesDefinition =
+      (typeof api.endpoints.getPages)['Types']['InfiniteQueryDefinition']
+
+    const running = store.dispatch(api.util.getRunningQueryThunk('getPost', 1))
+    expectTypeOf(running).toEqualTypeOf<
+      | QueryActionCreatorResult<PostDefinition>
+      | InfiniteQueryActionCreatorResult<never>
+      | undefined
+    >()
+    if (running) {
+      expectTypeOf((await running).data).toEqualTypeOf<string | undefined>()
+    }
+
+    const pages = store.dispatch(api.util.getRunningQueryThunk('getPages', 'a'))
+    expectTypeOf(pages).toEqualTypeOf<
+      | QueryActionCreatorResult<never>
+      | InfiniteQueryActionCreatorResult<PagesDefinition>
+      | undefined
+    >()
+
+    // @ts-expect-error
+    api.util.getRunningQueryThunk('getPost', '1')
+    // @ts-expect-error
+    api.util.getRunningQueryThunk('addPost', 1)
+  })
+
+  test('util.getRunningMutationThunk is typed per endpoint', () => {
+    const running = store.dispatch(
+      api.util.getRunningMutationThunk('addPost', 'key'),
+    )
+    expectTypeOf(running).toEqualTypeOf<
+      | MutationActionCreatorResult<
+          (typeof api.endpoints.addPost)['Types']['MutationDefinition']
+        >
+      | undefined
+    >()
+
+    // @ts-expect-error
+    api.util.getRunningMutationThunk('getPost', 'key')
   })
 
   test('initiate accepts retainFor', () => {
