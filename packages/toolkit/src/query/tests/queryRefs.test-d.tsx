@@ -103,6 +103,7 @@ describe('type tests', () => {
     expectTypeOf(result).toEqualTypeOf<UseReadQueryResult<GetPostDefinition>>()
 
     if (result.isError) {
+      expectTypeOf(result.error).not.toBeAny()
       expectTypeOf(result.error).not.toBeUndefined()
     }
   })

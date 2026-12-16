@@ -66,10 +66,11 @@ Resetting the boundary alone renders the reader again, which throws the same err
 
 ```tsx no-transpile
 import { ErrorBoundary } from 'react-error-boundary'
-import { useDispatch } from 'react-redux'
+import { useAppDispatch } from './hooks'
 
 function PostPage({ id }: { id: number }) {
-  const dispatch = useDispatch()
+  // A dispatch typed with the store's `AppDispatch`, so it accepts thunks
+  const dispatch = useAppDispatch()
   const [postRef] = api.endpoints.getPost.useStartQuery(id)
 
   return (
@@ -128,11 +129,11 @@ Use prefetching when no component will suspend on the data. Use a query ref when
 
 ## How long the data is kept
 
-A query ref does not hold the cache entry by itself. The entry follows the usual [cache lifetime](./cache-behavior.mdx) rules, with one addition: the request started by `startQuery` or `useStartQuery` keeps the entry for `retainFor` seconds after it settles (default `30`, minimum `1`) when nothing subscribes to it.
+A query ref does not hold the cache entry by itself. The entry follows the usual [cache lifetime](./cache-behavior.mdx) rules, with one addition: the request started by `startQuery` or `useStartQuery` keeps the entry for at least `retainFor` seconds after it settles (default `30`, minimum `1`) when nothing subscribes to it. If `keepUnusedDataFor` is longer, the entry is kept for that long instead.
 
 - While the component that called `useStartQuery` is mounted, its subscription keeps the entry.
 - While a `useReadQuery` component is mounted, its subscription keeps the entry.
-- If a ref is never read (the route was abandoned, or React discarded the render), the entry is removed `retainFor` seconds after the request settles.
+- If a ref is never read (the route was abandoned, or React discarded the render), the entry is removed once both `retainFor` and `keepUnusedDataFor` have run out, counted from when the request settles.
 - If a ref is read after its entry was removed, `useReadQuery` starts a new request and suspends.
 
 ```ts no-transpile
@@ -202,5 +203,6 @@ return postRef ? (
 
 - Use the `autoBatchEnhancer` (included by default in `configureStore`). Without it, starting a request during render dispatches an action that notifies subscribers in the middle of rendering.
 - `useStartQuery` always starts its request during render. The `unstable__sideEffectsInRender` option of `reactHooksModule` does not change that.
+- A `useReadQuery` component reads one endpoint for its whole life. To pass it a ref for a different endpoint, give it a `key` that changes with the endpoint.
 - With React 19, `useReadQuery` suspends through `use()`. With React 18, it throws the request's promise.
 - `useReadQuery` does not support `selectFromResult` yet.

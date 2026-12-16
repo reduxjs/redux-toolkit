@@ -46,6 +46,9 @@ function setup({
           }),
         providesTags: (_result, _error, id) => [{ type: 'Post', id }],
       }),
+      getDraft: build.query<Post, number>({
+        queryFn: (id) => ({ data: { id, title: `draft ${id}` } }),
+      }),
       bumpPost: build.mutation<null, number>({
         queryFn: () => ({ data: null }),
         invalidatesTags: (_result, _error, id) => [{ type: 'Post', id }],
@@ -549,6 +552,44 @@ describe('startQuery', () => {
     expect(screen.getByTestId('boundary').textContent).toMatch(
       /expects a query ref/,
     )
+  })
+
+  test('a reader that receives a ref for a different endpoint throws', async () => {
+    const t = setup()
+    const postRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    await t.settle(1, 'data')
+    const draftRef = t.store.dispatch(t.api.endpoints.getDraft.startQuery(1))
+    await act(() => tick(5))
+    const r = await t.render(
+      <ErrorBoundary>
+        <t.PostReader queryRef={postRef} />
+      </ErrorBoundary>,
+    )
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    await act(async () => {
+      r.rerender(
+        <ErrorBoundary>
+          <t.PostReader queryRef={draftRef} />
+        </ErrorBoundary>,
+      )
+    })
+    expect(screen.getByTestId('boundary').textContent).toMatch(
+      /different endpoint/,
+    )
+  })
+
+  test('a keyed reader can switch endpoints', async () => {
+    const t = setup()
+    const postRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    await t.settle(1, 'data')
+    const draftRef = t.store.dispatch(t.api.endpoints.getDraft.startQuery(1))
+    await act(() => tick(5))
+    const r = await t.render(<t.PostReader key="getPost" queryRef={postRef} />)
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    await act(async () => {
+      r.rerender(<t.PostReader key="getDraft" queryRef={draftRef} />)
+    })
+    expect(screen.getByTestId('post').textContent).toBe('draft 1')
   })
 
   test('the ref is frozen', () => {

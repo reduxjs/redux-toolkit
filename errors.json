@@ -44,5 +44,6 @@
   "42": "Duplicate middleware references found when creating the store. Ensure that each middleware is only included once.",
   "43": "`builder.addAsyncThunk` should only be called before calling `builder.addDefaultCase`",
   "44": "useReadQuery expects a query ref from `useStartQuery` or `api.endpoints.myEndpoint.startQuery`",
-  "45": "useReadQuery: the API for endpoint \"\" was not created with the React hooks module"
+  "45": "useReadQuery: the API for endpoint \"\" was not created with the React hooks module",
+  "46": "useReadQuery received a ref for endpoint \"\" after reading a different endpoint. Give the reader a `key` that changes with the endpoint."
 }

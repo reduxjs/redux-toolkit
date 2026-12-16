@@ -23,7 +23,7 @@ import type {
   UseQuerySubscriptionOptions,
   UseQuerySubscriptionResult,
 } from './buildHooks'
-import { reactUse, useMemo } from './reactImports'
+import { reactUse, useMemo, useRef } from './reactImports'
 import { skipToken } from './rtkqImports'
 import { useStableQueryArgs } from './useSerializedStableValue'
 import { useShallowStableValue } from './useShallowStableValue'
@@ -350,6 +350,15 @@ export const useReadQuery: UseReadQuery = (
   const { api, endpointName, arg, initialPageParam } = internals
   const endpoint = (api as { endpoints: Record<string, QueryRefEndpoint> })
     .endpoints[endpointName]
+  // A reader's hooks belong to one endpoint, and query and infinite query
+  // readers call different hooks, so the endpoint can't change between
+  // renders of the same component.
+  const readerEndpoint = useRef(endpoint)
+  if (readerEndpoint.current !== endpoint) {
+    throw new Error(
+      `useReadQuery received a ref for endpoint "${endpointName}" after reading a different endpoint. Give the reader a \`key\` that changes with the endpoint.`,
+    )
+  }
   const useDispatch = queryRefDispatchHooks.get(api)
   const useSubscription =
     endpoint.useInfiniteQuerySubscription ?? endpoint.useQuerySubscription
