@@ -88,11 +88,14 @@ function setup() {
   return { api, store, settle, renderPost }
 }
 
-const describeReact19 = ((await import('react')) as { use?: unknown }).use
-  ? describe
-  : describe.skip
+// The mock above replaces a source module, so it has no effect when the
+// tests run against the built package.
+const describeReact19FromSource =
+  ((await import('react')) as { use?: unknown }).use && !process.env.TEST_DIST
+    ? describe
+    : describe.skip
 
-describeReact19('useReadQuery: thenables passed to use()', () => {
+describeReact19FromSource('useReadQuery: thenables passed to use()', () => {
   beforeEach(() => {
     usedThenables.length = 0
   })
