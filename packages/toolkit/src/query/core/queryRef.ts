@@ -169,8 +169,13 @@ export function createQueryRef(internals: QueryRefInternals): QueryRef<any> {
 }
 
 /** @internal */
+// Takes `unknown` because the React entry point checks refs whose types may
+// come from a different copy of the core types (for example the built
+// package), and because `useReadQuery` validates its argument at runtime.
 export function getQueryRefInternals(
-  ref: QueryRef<any> | InfiniteQueryRef<any>,
+  ref: unknown,
 ): QueryRefInternals | undefined {
-  return ref?.[queryRefKey]
+  return typeof ref === 'object' && ref !== null
+    ? (ref as { [queryRefKey]?: QueryRefInternals })[queryRefKey]
+    : undefined
 }
