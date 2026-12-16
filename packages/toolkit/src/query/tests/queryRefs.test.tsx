@@ -1,0 +1,559 @@
+import type { SubscriptionSelectors } from '@internal/query/core/buildMiddleware/types'
+import type { Middleware, UnknownAction } from '@reduxjs/toolkit'
+import { configureStore } from '@reduxjs/toolkit'
+import type { QueryRef, TypedQueryRef } from '@reduxjs/toolkit/query/react'
+import {
+  createApi,
+  fakeBaseQuery,
+  skipToken,
+  useReadQuery,
+} from '@reduxjs/toolkit/query/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { Component, StrictMode, Suspense, useState } from 'react'
+import { Provider } from 'react-redux'
+
+interface Post {
+  id: number
+  title: string
+}
+interface PostError {
+  message: string
+}
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+
+function setup({
+  keepUnusedDataFor = 60,
+}: { keepUnusedDataFor?: number } = {}) {
+  const calls: number[] = []
+  type Waiter = {
+    key: number
+    settle: (v: { data: Post } | { error: PostError }) => void
+  }
+  let waiters: Waiter[] = []
+
+  const api = createApi({
+    baseQuery: fakeBaseQuery<PostError>(),
+    keepUnusedDataFor,
+    tagTypes: ['Post'],
+    endpoints: (build) => ({
+      getPost: build.query<Post, number>({
+        queryFn: (id) =>
+          new Promise((settle) => {
+            calls.push(id)
+            waiters.push({ key: id, settle })
+          }),
+        providesTags: (_result, _error, id) => [{ type: 'Post', id }],
+      }),
+      bumpPost: build.mutation<null, number>({
+        queryFn: () => ({ data: null }),
+        invalidatesTags: (_result, _error, id) => [{ type: 'Post', id }],
+      }),
+    }),
+  })
+
+  const actions: UnknownAction[] = []
+  const logger: Middleware = () => (next) => (action) => {
+    if (typeof action === 'object') actions.push(action as UnknownAction)
+    return next(action)
+  }
+  const store = configureStore({
+    reducer: { [api.reducerPath]: api.reducer },
+    middleware: (gDM) => gDM().prepend(logger).concat(api.middleware),
+    enhancers: (gDE) => gDE({ autoBatch: { type: 'tick' } }),
+  })
+
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <Provider store={store}>{children}</Provider>
+  )
+
+  const getEntry = (id: number) =>
+    api.endpoints.getPost.select(id)(store.getState())
+
+  const subscriptionCount = (id: number) => {
+    const selectors = store.dispatch(
+      api.internalActions.internal_getRTKQSubscriptions(),
+    ) as unknown as SubscriptionSelectors
+    return selectors.getSubscriptionCount(`getPost(${id})`)
+  }
+
+  const settle = async (key: number, mode: 'data' | 'error', suffix = '') => {
+    let count = 0
+    await act(async () => {
+      await tick(5)
+      const matching = waiters.filter((w) => w.key === key)
+      waiters = waiters.filter((w) => w.key !== key)
+      for (const w of matching) {
+        w.settle(
+          mode === 'error'
+            ? { error: { message: `failed ${key}` } }
+            : { data: { id: key, title: `post ${key}${suffix}` } },
+        )
+      }
+      count = matching.length
+    })
+    await act(() => tick(5))
+    return count
+  }
+
+  const renderAsync = async (ui: ReactNode) => {
+    let r!: ReturnType<typeof render>
+    await act(async () => {
+      r = render(ui, { wrapper })
+    })
+    return r
+  }
+
+  let renders = 0
+  function PostReader({ queryRef }: { queryRef: QueryRef<any> }) {
+    renders++
+    const { data, isFetching } = useReadQuery(
+      queryRef as TypedQueryRef<Post, number>,
+    )
+    return (
+      <div data-testid="post">
+        {data.title}
+        {isFetching ? ' (fetching)' : ''}
+      </div>
+    )
+  }
+
+  return {
+    api,
+    store,
+    actions,
+    calls,
+    settle,
+    render: renderAsync,
+    getEntry,
+    subscriptionCount,
+    PostReader,
+    readerRenders: () => renders,
+  }
+}
+
+class ErrorBoundary extends Component<
+  { children: ReactNode; onReset?: () => void },
+  { error: unknown }
+> {
+  override state = { error: undefined as unknown }
+  static getDerivedStateFromError(error: unknown) {
+    return { error }
+  }
+  override render() {
+    if (this.state.error !== undefined) {
+      const err = this.state.error
+      const message =
+        err instanceof Error
+          ? err.message
+          : (err as PostError | undefined)?.message
+      return (
+        <div>
+          <div data-testid="boundary">error: {String(message)}</div>
+          <button
+            onClick={() => {
+              this.props.onReset?.()
+              this.setState({ error: undefined })
+            }}
+          >
+            reset
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
+let consoleErrorSpy: ReturnType<typeof vi.spyOn>
+
+beforeEach(() => {
+  consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+})
+
+afterEach(() => {
+  cleanup()
+  consoleErrorSpy.mockRestore()
+})
+
+describe('useStartQuery + useReadQuery', () => {
+  function makeParent(
+    t: ReturnType<typeof setup>,
+    { onReset }: { onReset?: () => void } = {},
+  ) {
+    let refetch!: () => void
+    const refs: (QueryRef<any> | undefined)[] = []
+    function Parent({ id }: { id: number | typeof skipToken }) {
+      const [queryRef, subscription] = t.api.endpoints.getPost.useStartQuery(id)
+      refetch = subscription.refetch
+      refs.push(queryRef)
+      return (
+        <ErrorBoundary onReset={onReset}>
+          <Suspense fallback={<div>fallback</div>}>
+            {queryRef ? (
+              <t.PostReader queryRef={queryRef} />
+            ) : (
+              <div>skipped</div>
+            )}
+          </Suspense>
+        </ErrorBoundary>
+      )
+    }
+    return { Parent, refetch: () => refetch(), refs }
+  }
+
+  test('the parent starts the request; the reader suspends, then shows data', async () => {
+    const t = setup()
+    const { Parent } = makeParent(t)
+    await t.render(<Parent id={1} />)
+    expect(screen.getByText('fallback')).toBeTruthy()
+    expect(t.calls).toEqual([1])
+    await t.settle(1, 'data')
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    expect(t.calls).toEqual([1])
+    // One subscription from the parent, one from the reader.
+    expect(t.subscriptionCount(1)).toBe(2)
+  })
+
+  test('the ref keeps its identity across parent re-renders', async () => {
+    const t = setup()
+    const { Parent, refs } = makeParent(t)
+    const { rerender } = await t.render(<Parent id={1} />)
+    await t.settle(1, 'data')
+    await act(async () => {
+      rerender(<Parent id={1} />)
+    })
+    expect(refs.length).toBeGreaterThan(1)
+    expect(new Set(refs).size).toBe(1)
+  })
+
+  test('StrictMode starts one request', async () => {
+    const t = setup()
+    const { Parent } = makeParent(t)
+    await t.render(
+      <StrictMode>
+        <Parent id={1} />
+      </StrictMode>,
+    )
+    await t.settle(1, 'data')
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    expect(t.calls).toEqual([1])
+  })
+
+  test('an arg change gives a new ref and the reader suspends on it', async () => {
+    const t = setup()
+    const { Parent, refs } = makeParent(t)
+    const { rerender } = await t.render(<Parent id={1} />)
+    await t.settle(1, 'data')
+    await act(async () => {
+      rerender(<Parent id={2} />)
+    })
+    expect(screen.getByText('fallback')).toBeTruthy()
+    expect(refs.at(-1)).not.toBe(refs[0])
+    await t.settle(2, 'data')
+    expect(screen.getByTestId('post').textContent).toBe('post 2')
+    expect(t.calls).toEqual([1, 2])
+  })
+
+  test('refetch from the parent keeps the reader showing data, then shows the new data', async () => {
+    const t = setup()
+    const { Parent, refetch } = makeParent(t)
+    await t.render(<Parent id={1} />)
+    await t.settle(1, 'data')
+    await act(async () => {
+      refetch()
+    })
+    expect(screen.queryByText('fallback')).toBeNull()
+    expect(screen.getByTestId('post').textContent).toBe('post 1 (fetching)')
+    await t.settle(1, 'data', ' v2')
+    expect(screen.getByTestId('post').textContent).toBe('post 1 v2')
+    expect(t.calls).toEqual([1, 1])
+  })
+
+  test('tag invalidation refetches and the reader shows the new data without a fallback', async () => {
+    const t = setup()
+    const { Parent } = makeParent(t)
+    await t.render(<Parent id={1} />)
+    await t.settle(1, 'data')
+    await act(async () => {
+      await t.store.dispatch(t.api.endpoints.bumpPost.initiate(1))
+    })
+    await act(() => tick(5))
+    expect(screen.queryByText('fallback')).toBeNull()
+    await t.settle(1, 'data', ' v2')
+    expect(screen.getByTestId('post').textContent).toBe('post 1 v2')
+  })
+
+  test('skipToken gives an undefined ref and starts no request', async () => {
+    const t = setup()
+    const { Parent, refs } = makeParent(t)
+    await t.render(<Parent id={skipToken} />)
+    expect(screen.getByText('skipped')).toBeTruthy()
+    expect(refs.at(-1)).toBeUndefined()
+    expect(t.calls).toEqual([])
+  })
+
+  test('the error goes to the boundary; a plain reset throws it again without a request', async () => {
+    const t = setup()
+    const { Parent } = makeParent(t)
+    await t.render(<Parent id={1} />)
+    await t.settle(1, 'error')
+    expect(screen.getByTestId('boundary').textContent).toBe('error: failed 1')
+    await act(async () => {
+      fireEvent.click(screen.getByText('reset'))
+    })
+    await act(() => tick(10))
+    expect(screen.getByTestId('boundary').textContent).toBe('error: failed 1')
+    expect(t.calls).toEqual([1])
+  })
+
+  test('a boundary above the parent: resetting it remounts the parent, which retries', async () => {
+    const t = setup()
+    await t.render(
+      <ErrorBoundary>
+        <Suspense fallback={<div>outer fallback</div>}>
+          <ParentThatThrows />
+        </Suspense>
+      </ErrorBoundary>,
+    )
+    function ParentThatThrows() {
+      const [queryRef] = t.api.endpoints.getPost.useStartQuery(1)
+      return (
+        <Suspense fallback={<div>fallback</div>}>
+          <t.PostReader queryRef={queryRef} />
+        </Suspense>
+      )
+    }
+    await t.settle(1, 'error')
+    expect(screen.getByTestId('boundary').textContent).toBe('error: failed 1')
+    await act(async () => {
+      fireEvent.click(screen.getByText('reset'))
+    })
+    // `startQuery` on mount dispatches `initiate`, and RTK Query refetches an
+    // errored entry that has no data.
+    expect(t.calls).toEqual([1, 1])
+    await t.settle(1, 'data')
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+  })
+
+  test('resetting the boundary with api.util.resetQueryError suspends again, then shows data', async () => {
+    const t = setup()
+    const { Parent } = makeParent(t, {
+      onReset: () => {
+        t.store.dispatch(t.api.util.resetQueryError('getPost', 1))
+      },
+    })
+    await t.render(<Parent id={1} />)
+    await t.settle(1, 'error')
+    expect(screen.getByTestId('boundary')).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByText('reset'))
+    })
+    expect(screen.getByText('fallback')).toBeTruthy()
+    expect(t.calls).toEqual([1, 1])
+    await t.settle(1, 'data')
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+  })
+
+  test('a failed refetch keeps the data in the reader and does not throw', async () => {
+    const t = setup()
+    const { Parent, refetch } = makeParent(t)
+    let lastResult: { isError: boolean; error?: unknown } | undefined
+    function ErrorProbe({ queryRef }: { queryRef: QueryRef<any> }) {
+      lastResult = useReadQuery(queryRef as TypedQueryRef<Post, number>)
+      return null
+    }
+    function ParentWithProbe() {
+      const [queryRef] = t.api.endpoints.getPost.useStartQuery(1)
+      return (
+        <Suspense fallback={null}>
+          <ErrorProbe queryRef={queryRef} />
+        </Suspense>
+      )
+    }
+    await t.render(
+      <>
+        <Parent id={1} />
+        <ParentWithProbe />
+      </>,
+    )
+    await t.settle(1, 'data')
+    await act(async () => {
+      refetch()
+    })
+    await t.settle(1, 'error')
+    expect(screen.queryByTestId('boundary')).toBeNull()
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    expect(lastResult).toMatchObject({
+      isError: true,
+      error: { message: 'failed 1' },
+    })
+  })
+
+  test('resetQueryError does not refetch an entry that has data', async () => {
+    const t = setup()
+    const { Parent } = makeParent(t)
+    await t.render(<Parent id={1} />)
+    await t.settle(1, 'data')
+    await act(async () => {
+      await t.store.dispatch(t.api.util.resetQueryError('getPost', 1))
+    })
+    expect(t.calls).toEqual([1])
+  })
+
+  test('the entry stays while the parent is mounted, even without a reader', async () => {
+    const t = setup({ keepUnusedDataFor: 0.05 })
+    function ParentOnly() {
+      t.api.endpoints.getPost.useStartQuery(1, { retainFor: 0.1 })
+      return null
+    }
+    const { unmount } = await t.render(<ParentOnly />)
+    await t.settle(1, 'data')
+    // Past the one second minimum for `retainFor`.
+    await act(() => tick(1200))
+    expect(t.getEntry(1).isSuccess).toBe(true)
+    expect(t.subscriptionCount(1)).toBe(1)
+    unmount()
+    await act(() => tick(1200))
+    expect(t.getEntry(1).isUninitialized).toBe(true)
+  })
+
+  test('an abandoned render: the entry is kept for retainFor after settling, then removed', async () => {
+    const t = setup({ keepUnusedDataFor: 0.05 })
+    function Suspends(): ReactNode {
+      throw new Promise(() => {})
+    }
+    function AbandonedParent() {
+      t.api.endpoints.getPost.useStartQuery(1, { retainFor: 0.1 })
+      return <Suspends />
+    }
+    // No boundary inside: the parent suspends too and never commits.
+    const { unmount } = await t.render(
+      <Suspense fallback={<div>outer</div>}>
+        <AbandonedParent />
+      </Suspense>,
+    )
+    expect(t.calls).toEqual([1])
+    expect(t.subscriptionCount(1)).toBe(0)
+    unmount()
+    await t.settle(1, 'data')
+    expect(t.getEntry(1).isSuccess).toBe(true)
+    // retainFor values under one second are raised to one second.
+    await act(() => tick(500))
+    expect(t.getEntry(1).isSuccess).toBe(true)
+    await act(() => tick(700))
+    expect(t.getEntry(1).isUninitialized).toBe(true)
+  })
+
+  test('the reader keeps the entry after the parent re-renders with skipToken', async () => {
+    const t = setup({ keepUnusedDataFor: 0.05 })
+    let refFromFirstRender: QueryRef<any> | undefined
+    function Parent({ id }: { id: number | typeof skipToken }) {
+      const [queryRef] = t.api.endpoints.getPost.useStartQuery(id)
+      refFromFirstRender ??= queryRef
+      return (
+        <Suspense fallback={<div>fallback</div>}>
+          {refFromFirstRender && <t.PostReader queryRef={refFromFirstRender} />}
+        </Suspense>
+      )
+    }
+    const { rerender } = await t.render(<Parent id={1} />)
+    await t.settle(1, 'data')
+    await act(async () => {
+      rerender(<Parent id={skipToken} />)
+    })
+    await act(() => tick(200))
+    expect(t.subscriptionCount(1)).toBe(1)
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+  })
+})
+
+describe('startQuery', () => {
+  test('startQuery outside React starts the request; a reader suspends on it, then shows data', async () => {
+    const t = setup()
+    const queryRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    expect(t.calls).toEqual([1])
+    expect(queryRef.endpointName).toBe('getPost')
+    expect(queryRef.queryCacheKey).toBe('getPost(1)')
+    await t.render(
+      <Suspense fallback={<div>fallback</div>}>
+        <t.PostReader queryRef={queryRef} />
+      </Suspense>,
+    )
+    expect(screen.getByText('fallback')).toBeTruthy()
+    await t.settle(1, 'data')
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    expect(t.calls).toEqual([1])
+    expect(t.subscriptionCount(1)).toBe(1)
+  })
+
+  test('reading a ref whose data already loaded does not suspend', async () => {
+    const t = setup()
+    const queryRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    await t.settle(1, 'data')
+    await t.render(
+      <Suspense fallback={<div>fallback</div>}>
+        <t.PostReader queryRef={queryRef} />
+      </Suspense>,
+    )
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+  })
+
+  test('a ref that is never read is removed retainFor seconds after it settles', async () => {
+    const t = setup({ keepUnusedDataFor: 0.05 })
+    t.store.dispatch(t.api.endpoints.getPost.startQuery(1, { retainFor: 0.1 }))
+    await t.settle(1, 'data')
+    expect(t.getEntry(1).isSuccess).toBe(true)
+    await act(() => tick(500))
+    expect(t.getEntry(1).isSuccess).toBe(true)
+    await act(() => tick(700))
+    expect(t.getEntry(1).isUninitialized).toBe(true)
+  })
+
+  test('starting the same arg twice starts one request', async () => {
+    const t = setup()
+    const first = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    const second = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    expect(t.calls).toEqual([1])
+    expect(first).not.toBe(second)
+    expect(first.queryCacheKey).toBe(second.queryCacheKey)
+  })
+
+  test('a ref read after its entry was removed starts a new request', async () => {
+    const t = setup({ keepUnusedDataFor: 0.05 })
+    const queryRef = t.store.dispatch(
+      t.api.endpoints.getPost.startQuery(1, { retainFor: 0.1 }),
+    )
+    await t.settle(1, 'data')
+    await act(() => tick(1200))
+    expect(t.getEntry(1).isUninitialized).toBe(true)
+    await t.render(
+      <Suspense fallback={<div>fallback</div>}>
+        <t.PostReader queryRef={queryRef} />
+      </Suspense>,
+    )
+    expect(screen.getByText('fallback')).toBeTruthy()
+    expect(t.calls).toEqual([1, 1])
+    await t.settle(1, 'data', ' again')
+    expect(screen.getByTestId('post').textContent).toBe('post 1 again')
+  })
+
+  test('useReadQuery throws for a value that is not a query ref', async () => {
+    const t = setup()
+    await t.render(
+      <ErrorBoundary>
+        <t.PostReader queryRef={{} as QueryRef<any>} />
+      </ErrorBoundary>,
+    )
+    expect(screen.getByTestId('boundary').textContent).toMatch(
+      /expects a query ref/,
+    )
+  })
+
+  test('the ref is frozen', () => {
+    const t = setup()
+    const queryRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    expect(Object.isFrozen(queryRef)).toBe(true)
+  })
+})

@@ -60,6 +60,8 @@ import { shallowEqual } from './reactReduxImports'
 import { QueryStatus, skipToken } from './rtkqImports'
 import { useStableQueryArgs } from './useSerializedStableValue'
 import { useShallowStableValue } from './useShallowStableValue'
+import type { UseStartInfiniteQuery, UseStartQuery } from './queryRefHooks'
+import { buildStartQueryHook, registerQueryRefDispatch } from './queryRefHooks'
 
 // Copy-pasted from React-Redux
 const canUseDOM = () =>
@@ -92,6 +94,7 @@ export type QueryHooks<
   useQuerySubscription: UseQuerySubscription<Definition>
   useLazyQuerySubscription: UseLazyQuerySubscription<Definition>
   useQueryState: UseQueryState<Definition>
+  useStartQuery: UseStartQuery<Definition>
 }
 
 export type InfiniteQueryHooks<
@@ -100,6 +103,7 @@ export type InfiniteQueryHooks<
   useInfiniteQuery: UseInfiniteQuery<Definition>
   useInfiniteQuerySubscription: UseInfiniteQuerySubscription<Definition>
   useInfiniteQueryState: UseInfiniteQueryState<Definition>
+  useStartInfiniteQuery: UseStartInfiniteQuery<Definition>
 }
 
 export type MutationHooks<
@@ -1625,6 +1629,11 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
 
   const endpointDefinitions = context.endpointDefinitions
 
+  registerQueryRefDispatch(
+    api,
+    useDispatch as () => ThunkDispatch<any, any, UnknownAction>,
+  )
+
   return {
     buildQueryHooks,
     buildInfiniteQueryHooks,
@@ -2117,10 +2126,18 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       queryStatePreSelector,
     )
 
+    const useStartQuery = buildStartQueryHook({
+      api,
+      endpointName,
+      useDispatch: useDispatch as () => ThunkDispatch<any, any, UnknownAction>,
+      useSubscription: useQuerySubscription,
+    })
+
     return {
       useQueryState,
       useQuerySubscription,
       useLazyQuerySubscription,
+      useStartQuery: useStartQuery as UseStartQuery<any>,
       useLazyQuery(options) {
         const [trigger, arg, { reset }] = useLazyQuerySubscription(options)
         const queryStateResults = useQueryState(arg, {
@@ -2251,9 +2268,18 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
     const useInfiniteQueryState: UseInfiniteQueryState<any> =
       buildUseQueryState(endpointName, infiniteQueryStatePreSelector)
 
+    const useStartInfiniteQuery = buildStartQueryHook({
+      api,
+      endpointName,
+      useDispatch: useDispatch as () => ThunkDispatch<any, any, UnknownAction>,
+      useSubscription: useInfiniteQuerySubscription,
+    })
+
     return {
       useInfiniteQueryState,
       useInfiniteQuerySubscription,
+      useStartInfiniteQuery:
+        useStartInfiniteQuery as UseStartInfiniteQuery<any>,
       useInfiniteQuery(arg, options) {
         const { refetch, fetchNextPage, fetchPreviousPage } =
           useInfiniteQuerySubscription(arg, options)

@@ -237,6 +237,7 @@ export const reactHooksModule = ({
               useLazyQuerySubscription,
               useQueryState,
               useQuerySubscription,
+              useStartQuery,
             } = buildQueryHooks(endpointName)
             safeAssign(anyApi.endpoints[endpointName], {
               useQuery,
@@ -244,6 +245,7 @@ export const reactHooksModule = ({
               useLazyQuerySubscription,
               useQueryState,
               useQuerySubscription,
+              useStartQuery,
             })
             ;(api as any)[`use${capitalize(endpointName)}Query`] = useQuery
             ;(api as any)[`useLazy${capitalize(endpointName)}Query`] =
@@ -261,11 +263,13 @@ export const reactHooksModule = ({
               useInfiniteQuery,
               useInfiniteQuerySubscription,
               useInfiniteQueryState,
+              useStartInfiniteQuery,
             } = buildInfiniteQueryHooks(endpointName)
             safeAssign(anyApi.endpoints[endpointName], {
               useInfiniteQuery,
               useInfiniteQuerySubscription,
               useInfiniteQueryState,
+              useStartInfiniteQuery,
             })
             ;(api as any)[`use${capitalize(endpointName)}InfiniteQuery`] =
               useInfiniteQuery
