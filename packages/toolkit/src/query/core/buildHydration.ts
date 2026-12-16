@@ -3,7 +3,6 @@ import type {
   ThunkDispatch,
   UnknownAction,
 } from '@reduxjs/toolkit'
-import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { Api, ApiContext } from '../apiTypes'
 import type { QueryReturnValue } from '../baseQueryTypes'
 import type { InternalSerializeQueryArgs } from '../defaultSerializeQueryArgs'
@@ -21,7 +20,7 @@ import {
   isInfiniteQueryDefinition,
 } from '../endpointDefinitions'
 import { HandledError } from '../HandledError'
-import { parseWithSchema, shouldSkip } from '../standardSchema'
+import { NamedSchemaError, shouldSkip } from '../standardSchema'
 import type { InfiniteData, QueryCacheEntry, QuerySubState } from './apiState'
 import {
   STATUS_FULFILLED,
@@ -322,6 +321,35 @@ function isDehydratedResult(value: unknown): value is DehydratedQueryResult {
   )
 }
 
+/** `{ error: undefined }` is an error; `{ data, error: undefined }` is not. */
+function isErrorResult(
+  result: DehydratedQueryResult,
+): result is { error: unknown } {
+  return (
+    'error' in result && (result.error !== undefined || !('data' in result))
+  )
+}
+
+function isInfiniteDataShape(data: unknown) {
+  const { pages, pageParams } = (data ?? {}) as Partial<
+    InfiniteData<unknown, unknown>
+  >
+  return (
+    Array.isArray(pages) &&
+    Array.isArray(pageParams) &&
+    pages.length === pageParams.length
+  )
+}
+
+type CheckedValue = { value: unknown } | { promise: Promise<unknown> }
+
+type Validation = CheckedValue | { invalid: true }
+
+/** Marks a promise as handled, so one that is never read does not warn. */
+function handled(promise: Promise<unknown>): { promise: Promise<unknown> } {
+  promise.then(undefined, noop)
+  return { promise }
+}
 function getEntryError(entry: unknown): string | undefined {
   if (!entry || typeof entry !== 'object') return 'it is not an object'
   const e = entry as Record<string, unknown>
@@ -422,7 +450,14 @@ export function buildHydration({
               if (settled && settled.status === STATUS_FULFILLED) {
                 return { data: settled.data }
               }
-              if (settled && settled.status === STATUS_REJECTED) {
+              // A request aborted on the server is dropped on the client,
+              // like one removed before it settled
+              if (
+                settled &&
+                settled.status === STATUS_REJECTED &&
+                (settled.error as { name?: unknown } | undefined)?.name !==
+                  'AbortError'
+              ) {
                 return { error: redactError(settled.error, candidate) }
               }
               if (removed && isDev()) {
@@ -455,16 +490,17 @@ export function buildHydration({
   }
 
   /**
-   * Validates hydrated data with `responseSchema` without waiting. Returns
-   * the validated data, or `undefined` when the schema is async or fails;
-   * those entries go through a request so failures are handled the same way
-   * as for a fetch.
+   * Validates hydrated data with `responseSchema`. Returns the validated data
+   * when the schema is sync and passes. Otherwise returns a promise that
+   * resolves to the validated data or rejects with the schema error; those
+   * entries go through a request so failures are handled the same way as for
+   * a fetch. An infinite query's data must have `pages` and `pageParams`
+   * arrays of the same length, or it is invalid.
    */
-  function validateSync(
-    endpointName: string,
-    data: unknown,
-  ): { value: unknown } | undefined {
+  function validate(endpointName: string, data: unknown): Validation {
     const definition = endpointDefinitions[endpointName]
+    const isInfinite = isInfiniteQueryDefinition(definition)
+    if (isInfinite && !isInfiniteDataShape(data)) return { invalid: true }
     const {
       responseSchema,
       skipSchemaValidation = globalSkipSchemaValidation,
@@ -472,47 +508,72 @@ export function buildHydration({
     if (!responseSchema || shouldSkip(skipSchemaValidation, 'response')) {
       return { value: data }
     }
-    const validate = (value: unknown) => {
-      const result = responseSchema['~standard'].validate(value)
-      return isThenable(result) || result.issues ? undefined : result
-    }
-    if (isInfiniteQueryDefinition(definition)) {
-      const infiniteData = data as InfiniteData<unknown, unknown>
-      if (!Array.isArray(infiniteData?.pages)) return undefined
-      const pages: unknown[] = []
-      for (const page of infiniteData.pages) {
-        const result = validate(page)
-        if (!result) return undefined
-        pages.push(result.value)
+    const validateOne = (value: unknown): CheckedValue => {
+      let result: ReturnType<(typeof responseSchema)['~standard']['validate']>
+      try {
+        result = responseSchema['~standard'].validate(value)
+      } catch (error) {
+        return handled(Promise.reject(error))
       }
-      return { value: { ...infiniteData, pages } }
+      if (isThenable(result)) {
+        return handled(
+          Promise.resolve(result).then((settled) => {
+            if (settled.issues) {
+              throw new NamedSchemaError(
+                settled.issues,
+                value,
+                'responseSchema',
+                undefined,
+              )
+            }
+            return settled.value
+          }),
+        )
+      }
+      if (result.issues) {
+        return handled(
+          Promise.reject(
+            new NamedSchemaError(
+              result.issues,
+              value,
+              'responseSchema',
+              undefined,
+            ),
+          ),
+        )
+      }
+      return { value: result.value }
     }
-    return validate(data)
+    if (!isInfinite) return validateOne(data)
+    const infiniteData = data as InfiniteData<unknown, unknown>
+    const pages = infiniteData.pages.map(validateOne)
+    if (pages.every((page) => 'value' in page)) {
+      return {
+        value: {
+          ...infiniteData,
+          pages: pages.map((page) => (page as { value: unknown }).value),
+        },
+      }
+    }
+    return handled(
+      Promise.all(
+        pages.map((page) => ('value' in page ? page.value : page.promise)),
+      ).then((validPages) => ({ ...infiniteData, pages: validPages })),
+    )
   }
 
-  async function validateAsync(endpointName: string, data: unknown) {
-    const definition = endpointDefinitions[endpointName]
-    const {
-      responseSchema,
-      skipSchemaValidation = globalSkipSchemaValidation,
-    } = definition
-    if (!responseSchema || shouldSkip(skipSchemaValidation, 'response')) {
-      return data
-    }
-    const parse = (value: unknown) =>
-      parseWithSchema(
-        responseSchema as StandardSchemaV1,
-        value,
-        'responseSchema',
-        undefined,
-      )
-    if (isInfiniteQueryDefinition(definition)) {
-      const infiniteData = data as InfiniteData<unknown, unknown>
-      const pages = []
-      for (const page of infiniteData.pages) pages.push(await parse(page))
-      return { ...infiniteData, pages }
-    }
-    return parse(data)
+  /**
+   * Validation for a value read later, from a pending entry's promise. An
+   * invalid shape is treated like an aborted request.
+   */
+  async function validateLater(
+    endpointName: string,
+    data: unknown,
+  ): Promise<{ value: unknown } | undefined> {
+    const validation = validate(endpointName, data)
+    if ('invalid' in validation) return undefined
+    if ('value' in validation) return validation
+    return { value: await validation.promise }
   }
 
   function getProvidedTags(
@@ -533,6 +594,7 @@ export function buildHydration({
         data,
         error,
         description.originalArgs,
+        // The server's response meta is not part of the payload
         undefined,
         assertTagType,
       )
@@ -587,6 +649,12 @@ export function buildHydration({
         ignoreEarlierFetches = false,
         keepRequestState = false,
       } = options
+      const actionOptions = {
+        runLifecycles,
+        retainFor,
+        ignoreEarlierFetches,
+        keepRequestState,
+      }
       const runtime = getRuntime(dispatch)
       const state = getState()
       const now = Date.now()
@@ -594,10 +662,14 @@ export function buildHydration({
       const pendingEntries: {
         arg: QueryThunkArg
         promise: PromiseLike<unknown>
+        validated?: Promise<unknown>
       }[] = []
       const waitingEntries: {
-        entry: AnyDehydratedQueryEntry
+        arg: QueryThunkArg
+        startedTimeStamp: number | undefined
+        startedSeq: number | undefined
         promise: PromiseLike<unknown>
+        validated?: Promise<unknown>
       }[] = []
       const seen = new Set<string>()
 
@@ -631,6 +703,7 @@ export function buildHydration({
           !!runtime && !!findRunningRequest(runtime, queryCacheKey, existing)
         if (running && !ignoreEarlierFetches) continue
         const keepsRequest = keepRequestState && !!existing?.requestId
+        const waits = running || keepsRequest
 
         let status: string = entry.status
         let result: DehydratedQueryResult | undefined
@@ -645,28 +718,19 @@ export function buildHydration({
           if (read.settled) {
             if (read.rejected || !isDehydratedResult(read.value)) continue
             result = read.value
-            status =
-              'error' in result && result.error !== undefined
-                ? STATUS_REJECTED
-                : STATUS_FULFILLED
+            status = isErrorResult(result) ? STATUS_REJECTED : STATUS_FULFILLED
             fulfilledTimeStamp = now
           } else {
             pendingPromise = entry.promise
           }
         }
 
-        if ((running || keepsRequest) && status === STATUS_REJECTED) continue
+        if (waits && status === STATUS_REJECTED) continue
         if (!running && existing && existing.status !== STATUS_UNINITIALIZED) {
           const replace = shouldReplaceEntry
             ? shouldReplaceEntry(entry, { ...existing, queryCacheKey } as any)
-            : isNewer(entry, status, fulfilledTimeStamp, existing, now)
+            : isNewer(entry, existing, now)
           if (!replace) continue
-        }
-        seen.add(queryCacheKey)
-
-        if (pendingPromise && (running || keepsRequest)) {
-          waitingEntries.push({ entry, promise: pendingPromise })
-          continue
         }
 
         const arg: QueryThunkArg = {
@@ -676,9 +740,22 @@ export function buildHydration({
           queryCacheKey,
           startReason: 'hydrate',
         }
+        const wait = (
+          promise: PromiseLike<unknown>,
+          validated?: Promise<unknown>,
+        ) =>
+          waitingEntries.push({
+            arg,
+            startedTimeStamp: entry.startedTimeStamp,
+            startedSeq: existing?.startedSeq,
+            promise,
+            validated,
+          })
 
         if (pendingPromise) {
-          pendingEntries.push({ arg, promise: pendingPromise })
+          seen.add(queryCacheKey)
+          if (waits) wait(pendingPromise)
+          else pendingEntries.push({ arg, promise: pendingPromise })
           continue
         }
 
@@ -689,97 +766,161 @@ export function buildHydration({
             : { error: (entry as { error: unknown }).error })
 
         if (status === STATUS_FULFILLED) {
-          const validated = validateSync(endpointName, settled.data)
-          if (!validated) {
-            pendingEntries.push({ arg, promise: Promise.resolve(settled) })
+          const validation = validate(endpointName, settled.data)
+          if ('invalid' in validation) {
+            warn(
+              `\`hydrate\` skipped an entry for "${endpointName}" because its data is not infinite query data with \`pages\` and \`pageParams\` arrays of the same length.`,
+            )
+            continue
+          }
+          seen.add(queryCacheKey)
+          if ('promise' in validation) {
+            const promise = Promise.resolve(settled)
+            if (waits) wait(promise, validation.promise)
+            else
+              pendingEntries.push({
+                arg,
+                promise,
+                validated: validation.promise,
+              })
             continue
           }
           settledEntries.push({
             queryDescription: arg,
             status: STATUS_FULFILLED,
             hasData: true,
-            data: validated.value,
+            data: validation.value,
             startedTimeStamp: entry.startedTimeStamp,
             fulfilledTimeStamp: fulfilledTimeStamp ?? entry.startedTimeStamp,
-            providedTags: getProvidedTags(arg, validated.value, undefined),
+            providedTags: getProvidedTags(arg, validation.value, undefined),
+            keepRequestId: running,
           })
         } else {
-          const data = entry.status === STATUS_REJECTED ? entry.data : undefined
+          seen.add(queryCacheKey)
+          // Data kept with an error is only written when it validates
+          // without waiting
+          const retained =
+            entry.status === STATUS_REJECTED && entry.data !== undefined
+              ? validate(endpointName, entry.data)
+              : undefined
+          const hasData = !!retained && 'value' in retained
+          const data = hasData
+            ? (retained as { value: unknown }).value
+            : undefined
           settledEntries.push({
             queryDescription: arg,
             status: STATUS_REJECTED,
-            hasData: data !== undefined,
+            hasData,
             data,
             error: settled.error,
             startedTimeStamp: entry.startedTimeStamp,
             providedTags: getProvidedTags(arg, undefined, settled.error),
+            keepRequestId: running,
           })
         }
       }
 
       if (settledEntries.length) {
-        dispatch(
-          sliceActions.queriesHydrated(settledEntries, {
-            runLifecycles,
-            retainFor,
-            ignoreEarlierFetches,
-            keepRequestState,
-          }),
-        )
+        dispatch(sliceActions.queriesHydrated(settledEntries, actionOptions))
       }
 
-      for (const { arg, promise } of pendingEntries) {
-        startPendingEntry(dispatch, getState, arg, promise, {
+      for (const { arg, promise, validated } of pendingEntries) {
+        startPendingEntry(dispatch, getState, arg, promise, validated, {
           runLifecycles,
           retainFor,
         })
       }
 
-      for (const { entry, promise } of waitingEntries) {
-        Promise.resolve(promise).then((result) => {
-          if (!isDehydratedResult(result)) return
-          const { endpointName, originalArgs, startedTimeStamp } = entry
-          const settled: AnyDehydratedQueryEntry =
-            result.error !== undefined
-              ? {
-                  endpointName,
-                  originalArgs,
-                  startedTimeStamp,
-                  status: STATUS_REJECTED,
-                  error: result.error,
-                }
-              : {
-                  endpointName,
-                  originalArgs,
-                  startedTimeStamp,
-                  status: STATUS_FULFILLED,
-                  data: result.data,
-                  fulfilledTimeStamp: Date.now(),
-                }
-          dispatch(
-            hydrate(
-              {
-                version: DEHYDRATED_STATE_VERSION,
-                reducerPath,
-                queries: [settled],
-              },
-              options,
-            ),
-          )
-        }, noop)
+      for (const waiting of waitingEntries) {
+        writeWhenSettled(dispatch, getState, waiting, actionOptions)
       }
     }
   }
 
+  /**
+   * Writes an entry for a key this client is fetching, or whose request
+   * state is kept, once its promise resolves. It is dropped if the cache
+   * entry was removed or a newer request started in the meantime, if the
+   * result is an error, or if its data fails validation.
+   */
+  function writeWhenSettled(
+    dispatch: HydrationDispatch,
+    getState: () => unknown,
+    {
+      arg,
+      startedTimeStamp,
+      startedSeq,
+      promise,
+      validated,
+    }: {
+      arg: QueryThunkArg
+      startedTimeStamp: number | undefined
+      startedSeq: number | undefined
+      promise: PromiseLike<unknown>
+      validated?: Promise<unknown>
+    },
+    actionOptions: Parameters<SliceActions['queriesHydrated']>[1],
+  ) {
+    const { endpointName, queryCacheKey } = arg
+    const isCurrent = () => {
+      const current = selectQueryEntry(getState(), queryCacheKey)
+      return !!current && current.startedSeq === startedSeq
+    }
+    const write = async () => {
+      const result = await Promise.resolve(promise)
+      if (!isDehydratedResult(result) || isErrorResult(result)) return
+      if (!isCurrent()) return
+      const validation = validated
+        ? { value: await validated }
+        : await validateLater(endpointName, result.data)
+      if (!validation || !isCurrent()) return
+      const runtime = getRuntime(dispatch)
+      const running =
+        !!runtime &&
+        !!findRunningRequest(
+          runtime,
+          queryCacheKey,
+          selectQueryEntry(getState(), queryCacheKey),
+        )
+      dispatch(
+        sliceActions.queriesHydrated(
+          [
+            {
+              queryDescription: arg,
+              status: STATUS_FULFILLED,
+              hasData: true,
+              data: validation.value,
+              startedTimeStamp,
+              fulfilledTimeStamp: Date.now(),
+              providedTags: getProvidedTags(arg, validation.value, undefined),
+              keepRequestId: running,
+            },
+          ],
+          actionOptions,
+        ),
+      )
+    }
+    write().then(undefined, (error) => {
+      if (isDev() && error instanceof NamedSchemaError) {
+        console.error(
+          `RTK Query: \`hydrate\` dropped an entry for "${endpointName}" because its data failed \`responseSchema\` validation.`,
+          error,
+        )
+      }
+    })
+  }
+
   function isNewer(
     entry: AnyDehydratedQueryEntry,
-    status: string,
-    fulfilledTimeStamp: number | undefined,
     existing: QueryEntry,
     now: number,
   ) {
+    // An entry sent as pending is compared by when it started, even when its
+    // promise has already settled here
     const payloadTime =
-      (status === STATUS_FULFILLED ? fulfilledTimeStamp : undefined) ??
+      (entry.status === STATUS_FULFILLED
+        ? entry.fulfilledTimeStamp
+        : undefined) ??
       entry.startedTimeStamp ??
       now
     const existingTime = getExistingTime(existing)
@@ -791,11 +932,28 @@ export function buildHydration({
     getState: () => unknown,
     arg: QueryThunkArg,
     promise: PromiseLike<unknown>,
+    validated: Promise<unknown> | undefined,
     { runLifecycles, retainFor }: { runLifecycles: boolean; retainFor: number },
   ) {
     const { endpointName, queryCacheKey } = arg
     const createdEntry = !selectQueryEntry(getState(), queryCacheKey)
     let requestId: string | undefined
+    const abort = () => {
+      // Aborted on the server. An entry that hydration created is removed;
+      // an existing entry keeps its data and ends with an abort error.
+      const entry = selectQueryEntry(getState(), queryCacheKey)
+      if (
+        createdEntry &&
+        entry?.status === STATUS_PENDING &&
+        entry.requestId === requestId
+      ) {
+        dispatch(sliceActions.removeQueryResult({ queryCacheKey }))
+      }
+      return new HandledError({
+        name: 'AbortError',
+        message: 'The hydrated request was aborted on the server.',
+      })
+    }
     const forceQueryFn = async (): Promise<QueryReturnValue> => {
       let result: unknown
       try {
@@ -803,24 +961,12 @@ export function buildHydration({
       } catch {
         result = undefined
       }
-      if (!isDehydratedResult(result)) {
-        // Aborted on the server. An entry that hydration created is removed;
-        // an existing entry keeps its data and ends with an abort error.
-        const entry = selectQueryEntry(getState(), queryCacheKey)
-        if (
-          createdEntry &&
-          entry?.status === STATUS_PENDING &&
-          entry.requestId === requestId
-        ) {
-          dispatch(sliceActions.removeQueryResult({ queryCacheKey }))
-        }
-        throw new HandledError({
-          name: 'AbortError',
-          message: 'The hydrated request was aborted on the server.',
-        })
-      }
-      if (result.error !== undefined) throw new HandledError(result.error)
-      return { data: await validateAsync(endpointName, result.data) }
+      if (!isDehydratedResult(result)) throw abort()
+      if (isErrorResult(result)) throw new HandledError(result.error)
+      if (validated) return { data: await validated }
+      const validation = await validateLater(endpointName, result.data)
+      if (!validation) throw abort()
+      return { data: validation.value }
     }
     const started = dispatch(
       initiateQuery(endpointName, arg.originalArgs, {
@@ -834,6 +980,5 @@ export function buildHydration({
     )
     requestId = started.requestId
   }
-
   return { dehydrate, hydrate }
 }

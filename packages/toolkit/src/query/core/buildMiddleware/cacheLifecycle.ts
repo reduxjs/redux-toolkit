@@ -371,7 +371,7 @@ export const buildCacheLifecycleHandler: InternalHandlerBuilder = ({
             'hydrate',
           )
         }
-        if (status === 'fulfilled' && hasData) {
+        if (hasData) {
           resolveLifecycleEntry(queryCacheKey, data, {}, false)
         }
       }

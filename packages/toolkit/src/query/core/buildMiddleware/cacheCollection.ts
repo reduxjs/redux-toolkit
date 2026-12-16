@@ -121,10 +121,17 @@ export const buildCacheCollectionHandler: InternalHandlerBuilder = ({
       const queryCacheKeys = action.payload.map(
         (entry) => entry.queryDescription.queryCacheKey,
       )
+      const idleKeys: typeof queryCacheKeys = []
       for (const queryCacheKey of queryCacheKeys) {
         retainRecord(runtime, queryCacheKey, action.meta.retainFor)
+        if (runtime.queries.get(queryCacheKey)?.request) {
+          // The running request arms the timer when it settles
+          clearRemovalTimer(runtime, queryCacheKey)
+        } else {
+          idleKeys.push(queryCacheKey)
+        }
       }
-      handleUnsubscribeMany(queryCacheKeys, mwApi, config)
+      handleUnsubscribeMany(idleKeys, mwApi, config)
     }
 
     if (canTriggerUnsubscribe(action)) {

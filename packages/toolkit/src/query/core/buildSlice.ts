@@ -226,6 +226,8 @@ export type ProcessedHydratedEntry = {
   startedTimeStamp?: number
   fulfilledTimeStamp?: number
   providedTags: readonly FullTagDescription<string>[]
+  /** The client is running a request for this key, which keeps its `requestId`. */
+  keepRequestId?: boolean
 }
 
 type HydratedEntriesMeta = {
@@ -605,9 +607,7 @@ export function buildSlice({
             }
             if (keepRequestState && existing?.requestId) {
               if (entry.hasData && entry.status === STATUS_FULFILLED) {
-                if (arg.originalArgs !== undefined) {
-                  existing.originalArgs = arg.originalArgs
-                }
+                existing.originalArgs = arg.originalArgs
                 writeHydratedData(existing, arg.endpointName, entry.data)
               }
               continue
@@ -618,13 +618,11 @@ export function buildSlice({
             }) as QuerySubState<any>
             // A running request keeps its `requestId`, so it still settles
             // the entry's status when it finishes, like `upsertQueryEntries`
-            if (substate.status !== STATUS_PENDING || !substate.requestId) {
+            if (!entry.keepRequestId || !substate.requestId) {
               substate.requestId = action.meta.requestId
             }
             substate.status = entry.status
-            if (arg.originalArgs !== undefined) {
-              substate.originalArgs = arg.originalArgs
-            }
+            substate.originalArgs = arg.originalArgs
             substate.startedTimeStamp =
               entry.startedTimeStamp ?? action.meta.timestamp
             if (entry.hasData) {

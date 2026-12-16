@@ -517,7 +517,9 @@ export type ApiUtil<
    * entries are written in one batched action. Pending entries start a
    * request that settles with their promise, which `getRunningQueryThunk`
    * returns. `responseSchema` runs on hydrated data unless
-   * `skipSchemaValidation` skips it.
+   * `skipSchemaValidation` skips it. `providesTags` runs on hydrated entries
+   * with `meta` set to `undefined`, because the payload does not carry the
+   * server's base query meta.
    *
    * A payload with an unknown `version` or another `reducerPath` is ignored
    * with a warning in development.

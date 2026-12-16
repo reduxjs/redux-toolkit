@@ -463,6 +463,10 @@ describe('dehydrate and hydrate', () => {
     test('drop a hand-written entry whose promise rejects', async () => {
       const env = setup()
       const client = env.makeStore()
+      let rejectStream!: (reason: unknown) => void
+      const stream = new Promise<never>((_, reject) => {
+        rejectStream = reject
+      })
       client.dispatch(
         env.api.util.hydrate({
           version: 1,
@@ -472,11 +476,14 @@ describe('dehydrate and hydrate', () => {
               endpointName: 'getPost',
               originalArgs: 1,
               status: 'pending',
-              promise: Promise.reject(new Error('stream closed')),
+              promise: stream,
             },
           ],
         }),
       )
+      expect(entryOf(client, 1)?.status).toBe('pending')
+
+      rejectStream(new Error('stream closed'))
       await tick()
       await tick()
       expect(entryOf(client, 1)).toBeUndefined()
@@ -625,6 +632,16 @@ describe('dehydrate and hydrate', () => {
         env.api.endpoints.getPost.initiate(1, { subscribe: false }),
       )
 
+      const expectUnchanged = () => {
+        const entry = entryOf(client, 1)
+        expect(entry?.status).toBe('pending')
+        expect(entry?.data).toBeUndefined()
+        expect(entry?.requestId).toBe(clientRequest.requestId)
+        expect(
+          client.dispatch(env.api.endpoints.getPost.getRunningQuery(1)),
+        ).toBe(clientRequest)
+      }
+
       client.dispatch(
         env.api.util.hydrate({
           version: 1,
@@ -636,6 +653,16 @@ describe('dehydrate and hydrate', () => {
               status: 'fulfilled',
               data: post(1, 'hydrated'),
             },
+          ],
+        }),
+      )
+      expectUnchanged()
+
+      client.dispatch(
+        env.api.util.hydrate({
+          version: 1,
+          reducerPath: 'api',
+          queries: [
             {
               endpointName: 'getPost',
               originalArgs: 1,
@@ -645,10 +672,9 @@ describe('dehydrate and hydrate', () => {
           ],
         }),
       )
-      expect(entryOf(client, 1)?.requestId).toBe(clientRequest.requestId)
-      expect(
-        client.dispatch(env.api.endpoints.getPost.getRunningQuery(1)),
-      ).toBe(clientRequest)
+      expectUnchanged()
+      await tick()
+      expectUnchanged()
 
       env.resolve('getPost(1)', { data: post(1, 'client') })
       await clientRequest
@@ -1318,6 +1344,150 @@ describe('dehydrate and hydrate', () => {
       await vi.advanceTimersByTimeAsync(29_000)
       expect(entryOf(client, 1)?.status).toBe('fulfilled')
       await vi.advanceTimersByTimeAsync(2_000)
+      expect(entryOf(client, 1)).toBeUndefined()
+    })
+  })
+  describe('payload edge cases', () => {
+    test('a server request aborted after dehydrate is dropped on the client', async () => {
+      const env = setup()
+      const server = env.makeStore()
+      const request = server.dispatch(
+        env.api.endpoints.getPost.initiate(1, { subscribe: false }),
+      )
+      const payload = server.dispatch(
+        env.api.util.dehydrate({ includePending: true }),
+      )
+      request.abort()
+      await request
+
+      const [entry] = payload.queries
+      if (entry.status !== 'pending') throw new Error('expected pending')
+      await expect(entry.promise).rejects.toThrow()
+
+      const client = env.makeStore()
+      client.dispatch(env.api.util.hydrate(payload))
+      await tick()
+      await tick()
+      expect(entryOf(client, 1)).toBeUndefined()
+    })
+
+    test('treat `{ data, error: undefined }` as a fulfilled result', () => {
+      const env = setup()
+      const value = { data: post(1), error: undefined }
+      const thenable = Object.assign(Promise.resolve(value), {
+        status: 'fulfilled',
+        value,
+      })
+      const client = env.makeStore()
+      client.dispatch(
+        env.api.util.hydrate({
+          version: 1,
+          reducerPath: 'api',
+          queries: [
+            {
+              endpointName: 'getPost',
+              originalArgs: 1,
+              status: 'pending',
+              promise: thenable as never,
+            },
+          ],
+        }),
+      )
+      expect(entryOf(client, 1)?.status).toBe('fulfilled')
+      expect(entryOf(client, 1)?.data).toEqual(post(1))
+    })
+
+    test('validate the data kept in a rejected entry', () => {
+      const env = setup()
+      const client = env.makeStore()
+      client.dispatch(
+        env.api.util.hydrate({
+          version: 1,
+          reducerPath: 'api',
+          queries: [
+            {
+              endpointName: 'getValidated',
+              originalArgs: 1,
+              status: 'rejected',
+              error: 'failed',
+              data: { id: 1, title: 5 } as never,
+            },
+            {
+              endpointName: 'getValidated',
+              originalArgs: 2,
+              status: 'rejected',
+              error: 'failed',
+              data: post(2),
+            },
+          ],
+        }),
+      )
+      const state = client.getState().api.queries
+      expect(state['getValidated(1)']?.status).toBe('rejected')
+      expect(state['getValidated(1)']?.data).toBeUndefined()
+      expect(state['getValidated(2)']?.data).toEqual({
+        ...post(2),
+        validated: true,
+      })
+    })
+
+    test('resolve cacheDataLoaded for a rejected entry that keeps data', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      client.dispatch(
+        env.api.util.hydrate(
+          {
+            version: 1,
+            reducerPath: 'api',
+            queries: [
+              {
+                endpointName: 'getPost',
+                originalArgs: 1,
+                status: 'rejected',
+                error: 'failed',
+                data: post(1),
+              },
+            ],
+          },
+          { runLifecycles: true },
+        ),
+      )
+      await tick()
+      expect(env.dataLoaded).toEqual([post(1)])
+    })
+
+    test('drop a deferred server value when the entry is reset before it arrives', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      client.dispatch(
+        env.api.endpoints.getPost.initiate(1, { subscribe: false }),
+      )
+
+      let resolveStream!: (value: { data: Post }) => void
+      const stream = new Promise<{ data: Post }>((resolve) => {
+        resolveStream = resolve
+      })
+      client.dispatch(
+        env.api.util.hydrate(
+          {
+            version: 1,
+            reducerPath: 'api',
+            queries: [
+              {
+                endpointName: 'getPost',
+                originalArgs: 1,
+                status: 'pending',
+                promise: stream,
+              },
+            ],
+          },
+          { ignoreEarlierFetches: true },
+        ),
+      )
+      client.dispatch(env.api.util.resetApiState())
+      resolveStream({ data: post(1, 'server') })
+      await tick()
+      await tick()
       expect(entryOf(client, 1)).toBeUndefined()
     })
   })
