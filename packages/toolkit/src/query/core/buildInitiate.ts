@@ -120,6 +120,7 @@ export const isUpsertQuery = (arg: QueryThunkArg) =>
   typeof arg[forceQueryFnSymbol] === 'function'
 
 export const startReasonSymbol = Symbol('startReason')
+export const hydrateLifecyclesSymbol = Symbol('hydrateLifecycles')
 
 export type StartQueryActionCreatorOptions = {
   subscribe?: boolean
@@ -140,6 +141,7 @@ export type StartQueryActionCreatorOptions = {
   retainFor?: number
   [forceQueryFnSymbol]?: () => MaybePromise<QueryReturnValue>
   [startReasonSymbol]?: QueryStartReason
+  [hydrateLifecyclesSymbol]?: boolean
 }
 
 type RefetchOptions = {

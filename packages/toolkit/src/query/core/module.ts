@@ -34,6 +34,7 @@ import type {
   CombinedState,
   MutationKeys,
   QueryCacheEntry,
+  QueryCacheKey,
   QueryKeys,
   ApiRootState,
 } from './apiState'
@@ -60,6 +61,14 @@ import type {
 import { buildSelectors } from './buildSelectors'
 import type { SliceActions, UpsertEntries } from './buildSlice'
 import { buildSlice } from './buildSlice'
+import type {
+  DehydratedState,
+  DehydrateOptions,
+  DehydrateCandidate,
+  DehydratedQueryEntry,
+  HydrateOptions,
+} from './buildHydration'
+import { buildHydration } from './buildHydration'
 import type {
   AllQueryKeys,
   BuildThunksApiEndpointInfiniteQuery,
@@ -462,6 +471,80 @@ export type ApiUtil<
   upsertQueryEntries: UpsertEntries<Definitions>
 
   /**
+   * A thunk that writes the store's query cache entries out as a versioned
+   * payload for `api.util.hydrate`, for example to send server-fetched data
+   * to the client. Mutations, subscriptions and uninitialized entries are left
+   * out. Errors pass through `redactError`, which replaces them by default.
+   *
+   * `data` is the cached value after `transformResponse`. Cache keys are not
+   * written; the client computes them with its own `serializeQueryArgs`.
+   *
+   * @example
+   *
+   * ```ts
+   * const payload = store.dispatch(
+   *   api.util.dehydrate({ includePending: true }),
+   * )
+   * ```
+   */
+  dehydrate(
+    // The callbacks are spelled out instead of using
+    // `DehydrateOptions<Definitions>`: TypeScript measures a generic alias as
+    // invariant here, and a typed api would no longer be assignable to
+    // `Api<any, {}, any, any>`. The same applies to the return type and to
+    // `hydrate`'s options.
+    options?: Omit<DehydrateOptions, 'redactError' | 'shouldDehydrateQuery'> & {
+      redactError?(
+        error: unknown,
+        entry: DehydrateCandidate<Definitions>,
+      ): unknown
+      shouldDehydrateQuery?(entry: DehydrateCandidate<Definitions>): boolean
+    },
+  ): ThunkWithReturnValue<{
+    version: DehydratedState['version']
+    reducerPath: ReducerPath
+    queries: DehydratedQueryEntry<Definitions>[]
+  }>
+
+  /**
+   * A thunk that writes a payload from `api.util.dehydrate`, or one written
+   * by hand, into the cache. It can be dispatched many times with partial
+   * payloads, and hydrating the same entry twice changes nothing.
+   *
+   * An entry is skipped when the cache already has data at least as new, or
+   * when this client is running a request for it. `shouldReplaceEntry`,
+   * `ignoreEarlierFetches` and `keepRequestState` change those rules. Fulfilled and rejected
+   * entries are written in one batched action. Pending entries start a
+   * request that settles with their promise, which `getRunningQueryThunk`
+   * returns. `responseSchema` runs on hydrated data unless
+   * `skipSchemaValidation` skips it. `providesTags` runs on hydrated entries
+   * with `meta` set to `undefined`, because the payload does not carry the
+   * server's base query meta.
+   *
+   * A payload with an unknown `version` or another `reducerPath` is ignored
+   * with a warning in development.
+   *
+   * @example
+   *
+   * ```ts
+   * store.dispatch(api.util.hydrate(payload))
+   * ```
+   */
+  hydrate<Payload extends DehydratedState<Definitions, ReducerPath>>(
+    payload: Payload,
+    options?: Omit<
+      HydrateOptions,
+      'shouldHydrateQuery' | 'shouldReplaceEntry'
+    > & {
+      shouldHydrateQuery?(entry: DehydratedQueryEntry<Definitions>): boolean
+      shouldReplaceEntry?(
+        incoming: DehydratedQueryEntry<Definitions>,
+        existing: QueryCacheEntry<any>,
+      ): boolean
+    },
+  ): ThunkWithReturnValue<void>
+
+  /**
    * A Redux action creator that can be used to manually invalidate cache tags for [automated re-fetching](../../usage/automated-refetching.mdx).
    *
    * The action creator accepts one argument: the cache tags to be invalidated. It returns an action with those tags as a payload, and the corresponding `invalidateTags` action type for the api.
@@ -810,7 +893,26 @@ export const coreModule = ({
       getRuntime,
     })
 
+    const { dehydrate, hydrate } = buildHydration({
+      reducerPath,
+      context,
+      serializeQueryArgs,
+      assertTagType,
+      skipSchemaValidation,
+      getRuntime,
+      selectQueryEntry: (state, queryCacheKey) =>
+        selectors.selectQueryEntry(
+          state as any,
+          queryCacheKey as QueryCacheKey,
+        ),
+      sliceActions,
+      initiateQuery: (endpointName, arg, options) =>
+        (api.endpoints[endpointName] as any).initiate(arg, options),
+    })
+
     safeAssign(api.util, {
+      dehydrate: dehydrate as any,
+      hydrate: hydrate as any,
       getRunningMutationThunk,
       getRunningMutationsThunk,
       getRunningQueryThunk,
