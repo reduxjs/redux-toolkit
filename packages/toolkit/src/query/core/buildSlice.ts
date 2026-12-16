@@ -233,6 +233,8 @@ type HydratedEntriesMeta = {
   requestId: string
   timestamp: number
   runLifecycles: boolean
+  ignoreEarlierFetches: boolean
+  keepRequestState: boolean
   retainFor: number
 }
 
@@ -352,11 +354,13 @@ export function buildSlice({
     updateQuerySubstateIfExists(draft, meta.arg.queryCacheKey, (substate) => {
       if (substate.requestId !== meta.requestId && !upserting) return
       substate.status = STATUS_FULFILLED
-      if (meta.arg.startReason === 'hydrate') {
+      if (isIgnoredRequest(substate, meta.seq)) {
+        // A later write replaced this request's data
+      } else if (meta.arg.startReason === 'hydrate') {
         // Hydrated data is the server's final cache value, so `merge` does
         // not run on it.
         writeHydratedData(substate, meta.arg.endpointName, payload)
-      } else if (!isIgnoredRequest(substate, meta.seq)) {
+      } else {
         writeCacheData(substate, meta, payload)
       }
       delete substate.error
@@ -592,14 +596,32 @@ export function buildSlice({
             HydratedEntriesMeta
           >,
         ) {
+          const { ignoreEarlierFetches, keepRequestState } = action.meta
           for (const entry of action.payload) {
             const { queryDescription: arg } = entry
+            const existing = draft[arg.queryCacheKey]
+            if (ignoreEarlierFetches && existing?.startedSeq !== undefined) {
+              existing.ignoreDataUpToSeq = existing.startedSeq
+            }
+            if (keepRequestState && existing?.requestId) {
+              if (entry.hasData && entry.status === STATUS_FULFILLED) {
+                if (arg.originalArgs !== undefined) {
+                  existing.originalArgs = arg.originalArgs
+                }
+                writeHydratedData(existing, arg.endpointName, entry.data)
+              }
+              continue
+            }
             const substate = (draft[arg.queryCacheKey] ??= {
               status: STATUS_UNINITIALIZED,
               endpointName: arg.endpointName,
             }) as QuerySubState<any>
+            // A running request keeps its `requestId`, so it still settles
+            // the entry's status when it finishes, like `upsertQueryEntries`
+            if (substate.status !== STATUS_PENDING || !substate.requestId) {
+              substate.requestId = action.meta.requestId
+            }
             substate.status = entry.status
-            substate.requestId = action.meta.requestId
             if (arg.originalArgs !== undefined) {
               substate.originalArgs = arg.originalArgs
             }
@@ -619,7 +641,12 @@ export function buildSlice({
         },
         prepare(
           entries: ProcessedHydratedEntry[],
-          options: { runLifecycles: boolean; retainFor: number },
+          options: {
+            runLifecycles: boolean
+            retainFor: number
+            ignoreEarlierFetches: boolean
+            keepRequestState: boolean
+          },
         ) {
           const meta: HydratedEntriesMeta = {
             [SHOULD_AUTOBATCH]: true,
@@ -627,6 +654,8 @@ export function buildSlice({
             timestamp: Date.now(),
             runLifecycles: options.runLifecycles,
             retainFor: options.retainFor,
+            ignoreEarlierFetches: options.ignoreEarlierFetches,
+            keepRequestState: options.keepRequestState,
           }
           return { payload: entries, meta }
         },

@@ -243,4 +243,42 @@ describe('type tests', () => {
       }),
     )
   })
+
+  test('options for entries the client already has', () => {
+    store.dispatch(
+      api.util.hydrate(store.dispatch(api.util.dehydrate()), {
+        ignoreEarlierFetches: true,
+        keepRequestState: true,
+        shouldReplaceEntry(incoming, existing) {
+          expectTypeOf(incoming).toEqualTypeOf<Entry>()
+          expectTypeOf(existing.endpointName).toBeString()
+          expectTypeOf(existing.fulfilledTimeStamp).toEqualTypeOf<
+            number | undefined
+          >()
+          return true
+        },
+      }),
+    )
+
+    const hydrateOptions: HydrateOptions = {
+      shouldReplaceEntry: (incoming, existing) =>
+        incoming.endpointName === existing.endpointName,
+    }
+    store.dispatch(
+      api.util.hydrate(store.dispatch(api.util.dehydrate()), hydrateOptions),
+    )
+
+    store.dispatch(
+      api.util.hydrate(store.dispatch(api.util.dehydrate()), {
+        // @ts-expect-error
+        ignoreEarlierFetches: 'yes',
+      }),
+    )
+    store.dispatch(
+      api.util.hydrate(store.dispatch(api.util.dehydrate()), {
+        // @ts-expect-error
+        shouldReplaceEntry: () => 'yes',
+      }),
+    )
+  })
 })

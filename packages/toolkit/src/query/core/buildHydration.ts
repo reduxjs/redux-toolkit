@@ -22,8 +22,13 @@ import {
 } from '../endpointDefinitions'
 import { HandledError } from '../HandledError'
 import { parseWithSchema, shouldSkip } from '../standardSchema'
-import type { InfiniteData, QuerySubState } from './apiState'
-import { STATUS_FULFILLED, STATUS_PENDING, STATUS_REJECTED } from './apiState'
+import type { InfiniteData, QueryCacheEntry, QuerySubState } from './apiState'
+import {
+  STATUS_FULFILLED,
+  STATUS_PENDING,
+  STATUS_REJECTED,
+  STATUS_UNINITIALIZED,
+} from './apiState'
 import type { StartQueryActionCreatorOptions } from './buildInitiate'
 import {
   forceQueryFnSymbol,
@@ -223,9 +228,53 @@ export type HydrateOptions<
   retainFor?: number
   /** Return `false` to skip an entry. */
   shouldHydrateQuery?(entry: DehydratedQueryEntry<Definitions>): boolean
+  /**
+   * Decides whether an entry replaces the cache entry already stored for its
+   * key. Called only when the cache has an entry and no request is running
+   * for it. Return `true` to write the incoming entry.
+   *
+   * The default replaces the cache entry only if the incoming entry is
+   * newer: its `fulfilledTimeStamp` (fulfilled entries) or
+   * `startedTimeStamp` (pending and rejected entries) is later than the
+   * cache entry's. Those timestamps come from two machines. Passing this
+   * option replaces that comparison completely, so hydrating the same entry
+   * twice writes it twice unless the function returns `false`.
+   *
+   * Stays an option in 3.0.
+   */
+  shouldReplaceEntry?(
+    incoming: DehydratedQueryEntry<Definitions>,
+    existing: QueryCacheEntry<any>,
+  ): boolean
+  /**
+   * Writes fulfilled entries even when this client is running a request for
+   * the same key, and ignores that request's data when it resolves, because
+   * it started before the server's value arrived. The request still settles
+   * the entry's status and error. A pending entry for such a key is written
+   * once its promise resolves. Rejected entries for such a key are still
+   * skipped.
+   *
+   * Without this option, entries for a key with a running request are
+   * skipped. Same meaning as the `upsertQueryEntries` option. Whether this
+   * becomes the default in 3.0 is undecided.
+   */
+  ignoreEarlierFetches?: boolean
+  /**
+   * Leave the request state (`status`, `requestId`, `error`, timestamps)
+   * of entries that already have a request unchanged, and only write
+   * `data`. For those entries, rejected entries are skipped and pending
+   * entries are written once their promise resolves. Entries without a
+   * request are created normally.
+   *
+   * Same meaning as the `upsertQueryEntries` option. Planned to become the
+   * default in 3.0.
+   */
+  keepRequestState?: boolean
 }
 
 const DEFAULT_RETAIN_FOR = 30
+
+const noop = () => {}
 
 const redactedError = {
   name: 'RedactedError',
@@ -534,6 +583,9 @@ export function buildHydration({
         runLifecycles = false,
         retainFor = DEFAULT_RETAIN_FOR,
         shouldHydrateQuery,
+        shouldReplaceEntry,
+        ignoreEarlierFetches = false,
+        keepRequestState = false,
       } = options
       const runtime = getRuntime(dispatch)
       const state = getState()
@@ -541,6 +593,10 @@ export function buildHydration({
       const settledEntries: ProcessedHydratedEntry[] = []
       const pendingEntries: {
         arg: QueryThunkArg
+        promise: PromiseLike<unknown>
+      }[] = []
+      const waitingEntries: {
+        entry: AnyDehydratedQueryEntry
         promise: PromiseLike<unknown>
       }[] = []
       const seen = new Set<string>()
@@ -569,10 +625,12 @@ export function buildHydration({
         // The first entry for a key wins within one payload
         if (seen.has(queryCacheKey)) continue
         const existing = selectQueryEntry(state, queryCacheKey)
-        // A request this client started is never replaced
-        if (runtime && findRunningRequest(runtime, queryCacheKey, existing)) {
-          continue
-        }
+        // A request this client started is only replaced with
+        // `ignoreEarlierFetches`
+        const running =
+          !!runtime && !!findRunningRequest(runtime, queryCacheKey, existing)
+        if (running && !ignoreEarlierFetches) continue
+        const keepsRequest = keepRequestState && !!existing?.requestId
 
         let status: string = entry.status
         let result: DehydratedQueryResult | undefined
@@ -597,13 +655,19 @@ export function buildHydration({
           }
         }
 
-        const payloadTime =
-          (status === STATUS_FULFILLED ? fulfilledTimeStamp : undefined) ??
-          entry.startedTimeStamp ??
-          now
-        const existingTime = getExistingTime(existing)
-        if (existingTime !== undefined && existingTime >= payloadTime) continue
+        if ((running || keepsRequest) && status === STATUS_REJECTED) continue
+        if (!running && existing && existing.status !== STATUS_UNINITIALIZED) {
+          const replace = shouldReplaceEntry
+            ? shouldReplaceEntry(entry, { ...existing, queryCacheKey } as any)
+            : isNewer(entry, status, fulfilledTimeStamp, existing, now)
+          if (!replace) continue
+        }
         seen.add(queryCacheKey)
+
+        if (pendingPromise && (running || keepsRequest)) {
+          waitingEntries.push({ entry, promise: pendingPromise })
+          continue
+        }
 
         const arg: QueryThunkArg = {
           type: ENDPOINT_QUERY as 'query',
@@ -658,6 +722,8 @@ export function buildHydration({
           sliceActions.queriesHydrated(settledEntries, {
             runLifecycles,
             retainFor,
+            ignoreEarlierFetches,
+            keepRequestState,
           }),
         )
       }
@@ -668,7 +734,56 @@ export function buildHydration({
           retainFor,
         })
       }
+
+      for (const { entry, promise } of waitingEntries) {
+        Promise.resolve(promise).then((result) => {
+          if (!isDehydratedResult(result)) return
+          const { endpointName, originalArgs, startedTimeStamp } = entry
+          const settled: AnyDehydratedQueryEntry =
+            result.error !== undefined
+              ? {
+                  endpointName,
+                  originalArgs,
+                  startedTimeStamp,
+                  status: STATUS_REJECTED,
+                  error: result.error,
+                }
+              : {
+                  endpointName,
+                  originalArgs,
+                  startedTimeStamp,
+                  status: STATUS_FULFILLED,
+                  data: result.data,
+                  fulfilledTimeStamp: Date.now(),
+                }
+          dispatch(
+            hydrate(
+              {
+                version: DEHYDRATED_STATE_VERSION,
+                reducerPath,
+                queries: [settled],
+              },
+              options,
+            ),
+          )
+        }, noop)
+      }
     }
+  }
+
+  function isNewer(
+    entry: AnyDehydratedQueryEntry,
+    status: string,
+    fulfilledTimeStamp: number | undefined,
+    existing: QueryEntry,
+    now: number,
+  ) {
+    const payloadTime =
+      (status === STATUS_FULFILLED ? fulfilledTimeStamp : undefined) ??
+      entry.startedTimeStamp ??
+      now
+    const existingTime = getExistingTime(existing)
+    return existingTime === undefined || existingTime < payloadTime
   }
 
   function startPendingEntry(

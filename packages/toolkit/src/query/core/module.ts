@@ -512,7 +512,8 @@ export type ApiUtil<
    * payloads, and hydrating the same entry twice changes nothing.
    *
    * An entry is skipped when the cache already has data at least as new, or
-   * when this client is running a request for it. Fulfilled and rejected
+   * when this client is running a request for it. `shouldReplaceEntry`,
+   * `ignoreEarlierFetches` and `keepRequestState` change those rules. Fulfilled and rejected
    * entries are written in one batched action. Pending entries start a
    * request that settles with their promise, which `getRunningQueryThunk`
    * returns. `responseSchema` runs on hydrated data unless
@@ -529,8 +530,15 @@ export type ApiUtil<
    */
   hydrate<Payload extends DehydratedState<Definitions, ReducerPath>>(
     payload: Payload,
-    options?: Omit<HydrateOptions, 'shouldHydrateQuery'> & {
+    options?: Omit<
+      HydrateOptions,
+      'shouldHydrateQuery' | 'shouldReplaceEntry'
+    > & {
       shouldHydrateQuery?(entry: DehydratedQueryEntry<Definitions>): boolean
+      shouldReplaceEntry?(
+        incoming: DehydratedQueryEntry<Definitions>,
+        existing: QueryCacheEntry<any>,
+      ): boolean
     },
   ): ThunkWithReturnValue<void>
 

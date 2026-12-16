@@ -757,6 +757,343 @@ describe('dehydrate and hydrate', () => {
     })
   })
 
+  describe('entries for keys the client is fetching', () => {
+    const fulfilledEntry = (title: string): Payload => ({
+      version: 1,
+      reducerPath: 'api',
+      queries: [
+        {
+          endpointName: 'getPost',
+          originalArgs: 1,
+          status: 'fulfilled',
+          data: post(1, title),
+        },
+      ],
+    })
+
+    test('the server value wins over a running request with ignoreEarlierFetches and keepRequestState', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      const clientRequest = client.dispatch(
+        env.api.endpoints.getPost.initiate(1, { subscribe: false }),
+      )
+
+      client.dispatch(
+        env.api.util.hydrate(fulfilledEntry('server'), {
+          ignoreEarlierFetches: true,
+          keepRequestState: true,
+        }),
+      )
+      expect(entryOf(client, 1)).toMatchObject({
+        status: 'pending',
+        requestId: clientRequest.requestId,
+        data: post(1, 'server'),
+      })
+
+      env.resolve('getPost(1)', { data: post(1, 'client') })
+      const result = await clientRequest
+      expect(entryOf(client, 1)).toMatchObject({
+        status: 'fulfilled',
+        data: post(1, 'server'),
+      })
+      expect(result.data).toEqual(post(1, 'server'))
+      expect(providedPostIds(client)).toEqual(['1'])
+    })
+
+    test('ignoreEarlierFetches alone writes the entry as fulfilled at once', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      const clientRequest = client.dispatch(
+        env.api.endpoints.getPost.initiate(1, { subscribe: false }),
+      )
+
+      client.dispatch(
+        env.api.util.hydrate(fulfilledEntry('server'), {
+          ignoreEarlierFetches: true,
+        }),
+      )
+      expect(entryOf(client, 1)).toMatchObject({
+        status: 'fulfilled',
+        data: post(1, 'server'),
+      })
+
+      env.resolve('getPost(1)', { data: post(1, 'client') })
+      await clientRequest
+      expect(entryOf(client, 1)).toMatchObject({
+        status: 'fulfilled',
+        data: post(1, 'server'),
+      })
+    })
+
+    test('a running request still settles the status and error', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      const clientRequest = client.dispatch(
+        env.api.endpoints.getPost.initiate(1, { subscribe: false }),
+      )
+      client.dispatch(
+        env.api.util.hydrate(fulfilledEntry('server'), {
+          ignoreEarlierFetches: true,
+          keepRequestState: true,
+        }),
+      )
+
+      env.resolve('getPost(1)', { error: 'client failed' })
+      await clientRequest
+      expect(entryOf(client, 1)).toMatchObject({
+        status: 'rejected',
+        error: 'client failed',
+        data: post(1, 'server'),
+      })
+    })
+
+    test('ignoreEarlierFetches skips rejected entries for a running request', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      const clientRequest = client.dispatch(
+        env.api.endpoints.getPost.initiate(1, { subscribe: false }),
+      )
+      client.dispatch(
+        env.api.util.hydrate(
+          {
+            version: 1,
+            reducerPath: 'api',
+            queries: [
+              {
+                endpointName: 'getPost',
+                originalArgs: 1,
+                status: 'rejected',
+                error: 'server failed',
+              },
+            ],
+          },
+          { ignoreEarlierFetches: true },
+        ),
+      )
+      expect(entryOf(client, 1)).toMatchObject({
+        status: 'pending',
+        requestId: clientRequest.requestId,
+      })
+      expect(entryOf(client, 1)?.error).toBeUndefined()
+
+      env.resolve('getPost(1)', { data: post(1, 'client') })
+      await clientRequest
+      expect(entryOf(client, 1)?.data).toEqual(post(1, 'client'))
+    })
+
+    test('ignoreEarlierFetches writes a pending entry once its promise resolves', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      const clientRequest = client.dispatch(
+        env.api.endpoints.getPost.initiate(1, { subscribe: false }),
+      )
+      let resolveServer!: (result: { data: Post }) => void
+      client.dispatch(
+        env.api.util.hydrate(
+          {
+            version: 1,
+            reducerPath: 'api',
+            queries: [
+              {
+                endpointName: 'getPost',
+                originalArgs: 1,
+                status: 'pending',
+                promise: new Promise((resolve) => {
+                  resolveServer = resolve
+                }),
+              },
+            ],
+          },
+          { ignoreEarlierFetches: true, keepRequestState: true },
+        ),
+      )
+      expect(
+        client.dispatch(env.api.endpoints.getPost.getRunningQuery(1)),
+      ).toBe(clientRequest)
+
+      resolveServer({ data: post(1, 'server') })
+      await tick()
+      expect(entryOf(client, 1)).toMatchObject({
+        status: 'pending',
+        data: post(1, 'server'),
+      })
+
+      env.resolve('getPost(1)', { data: post(1, 'client') })
+      await clientRequest
+      expect(entryOf(client, 1)).toMatchObject({
+        status: 'fulfilled',
+        data: post(1, 'server'),
+      })
+    })
+
+    test('a request started after hydrate writes its data', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      const first = client.dispatch(
+        env.api.endpoints.getPost.initiate(1, { subscribe: false }),
+      )
+      client.dispatch(
+        env.api.util.hydrate(fulfilledEntry('server'), {
+          ignoreEarlierFetches: true,
+        }),
+      )
+      env.resolve('getPost(1)', { data: post(1, 'first') })
+      await first
+
+      const second = client.dispatch(
+        env.api.endpoints.getPost.initiate(1, {
+          subscribe: false,
+          forceRefetch: true,
+        }),
+      )
+      env.resolve('getPost(1)', { data: post(1, 'second') })
+      await second
+      expect(entryOf(client, 1)?.data).toEqual(post(1, 'second'))
+    })
+  })
+
+  describe('shouldReplaceEntry', () => {
+    const entryAt = (title: string, fulfilledTimeStamp: number): Payload => ({
+      version: 1,
+      reducerPath: 'api',
+      queries: [
+        {
+          endpointName: 'getPost',
+          originalArgs: 1,
+          status: 'fulfilled',
+          data: post(1, title),
+          fulfilledTimeStamp,
+        },
+      ],
+    })
+
+    test('replaces the timestamp comparison', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      await fetchOnServer(env, client, 1, { data: post(1, 'client') })
+      const cachedTime = entryOf(client, 1)!.fulfilledTimeStamp!
+
+      const shouldReplaceEntry = vi.fn(() => true)
+      client.dispatch(
+        env.api.util.hydrate(entryAt('older', cachedTime - 1000), {
+          shouldReplaceEntry,
+        }),
+      )
+      expect(entryOf(client, 1)?.data).toEqual(post(1, 'older'))
+      expect(shouldReplaceEntry).toHaveBeenCalledTimes(1)
+      expect(shouldReplaceEntry).toHaveBeenCalledWith(
+        expect.objectContaining({ endpointName: 'getPost', originalArgs: 1 }),
+        expect.objectContaining({
+          queryCacheKey: 'getPost(1)',
+          status: 'fulfilled',
+          data: post(1, 'client'),
+        }),
+      )
+
+      client.dispatch(
+        env.api.util.hydrate(entryAt('newer', cachedTime + 1000), {
+          shouldReplaceEntry: () => false,
+        }),
+      )
+      expect(entryOf(client, 1)?.data).toEqual(post(1, 'older'))
+    })
+
+    test('is not called for keys without a cache entry or with a running request', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      const shouldReplaceEntry = vi.fn(() => true)
+      client.dispatch(
+        env.api.util.hydrate(entryAt('new', 1), { shouldReplaceEntry }),
+      )
+      expect(entryOf(client, 1)?.data).toEqual(post(1, 'new'))
+
+      const clientRequest = client.dispatch(
+        env.api.endpoints.getPost.initiate(1, {
+          subscribe: false,
+          forceRefetch: true,
+        }),
+      )
+      client.dispatch(
+        env.api.util.hydrate(entryAt('skipped', 2), { shouldReplaceEntry }),
+      )
+      expect(shouldReplaceEntry).not.toHaveBeenCalled()
+      expect(entryOf(client, 1)?.data).toEqual(post(1, 'new'))
+      env.resolve('getPost(1)', { data: post(1, 'client') })
+      await clientRequest
+    })
+  })
+
+  describe('keepRequestState', () => {
+    test('only writes data into an entry that has a request', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      await fetchOnServer(env, client, 1, { data: post(1, 'client') })
+      const before = entryOf(client, 1)!
+
+      client.dispatch(
+        env.api.util.hydrate(
+          {
+            version: 1,
+            reducerPath: 'api',
+            queries: [
+              {
+                endpointName: 'getPost',
+                originalArgs: 1,
+                status: 'fulfilled',
+                data: post(1, 'server'),
+                fulfilledTimeStamp: before.fulfilledTimeStamp! + 1000,
+              },
+              {
+                endpointName: 'getPost',
+                originalArgs: 2,
+                status: 'fulfilled',
+                data: post(2),
+              },
+            ],
+          },
+          { keepRequestState: true },
+        ),
+      )
+      expect(entryOf(client, 1)).toMatchObject({
+        status: 'fulfilled',
+        requestId: before.requestId,
+        fulfilledTimeStamp: before.fulfilledTimeStamp,
+        data: post(1, 'server'),
+      })
+      expect(entryOf(client, 2)).toMatchObject({
+        status: 'fulfilled',
+        data: post(2),
+      })
+    })
+
+    test('skips rejected entries for an entry that has a request', async () => {
+      const env = setup()
+      const client = env.makeStore()
+      await fetchOnServer(env, client, 1, { data: post(1, 'client') })
+      client.dispatch(
+        env.api.util.hydrate(
+          {
+            version: 1,
+            reducerPath: 'api',
+            queries: [
+              {
+                endpointName: 'getPost',
+                originalArgs: 1,
+                status: 'rejected',
+                error: 'server failed',
+                startedTimeStamp: Date.now() + 1000,
+              },
+            ],
+          },
+          { keepRequestState: true },
+        ),
+      )
+      expect(entryOf(client, 1)).toMatchObject({
+        status: 'fulfilled',
+        data: post(1, 'client'),
+      })
+    })
+  })
   describe('lifecycles', () => {
     const payloadFor = (): Payload => ({
       version: 1,
