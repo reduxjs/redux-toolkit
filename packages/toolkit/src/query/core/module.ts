@@ -34,6 +34,7 @@ import type {
   CombinedState,
   MutationKeys,
   QueryCacheEntry,
+  QueryCacheKey,
   QueryKeys,
   ApiRootState,
 } from './apiState'
@@ -77,6 +78,11 @@ import { onFocus, onFocusLost, onOffline, onOnline } from './setupListeners'
 import type { StoreRuntime } from './buildMiddleware/runtime'
 import { createStoreRuntime } from './buildMiddleware/runtime'
 import { getOrInsertComputed } from '../utils'
+import type {
+  QueryRefApiEndpointInfiniteQuery,
+  QueryRefApiEndpointQuery,
+} from './queryRef'
+import { createQueryRef, DEFAULT_QUERY_REF_RETAIN_FOR } from './queryRef'
 import type { CreateSelectorFunction } from 'reselect'
 
 /**
@@ -253,6 +259,31 @@ export type ApiUtil<
         Definitions[EndpointName] & { type: 'mutation' }
       >
     | undefined
+  >
+
+  /**
+   * A thunk that refetches one query entry if its last request failed, and
+   * otherwise only joins the running request or reads the cached result.
+   *
+   * Use it from an error boundary's reset handler, so that a Suspense reader
+   * that threw the entry's error suspends on a new request instead of
+   * throwing the same error again.
+   *
+   * @example
+   * ```ts no-transpile
+   * <ErrorBoundary
+   *   onReset={() => dispatch(api.util.resetQueryError('getPost', id))}
+   * >
+   * ```
+   */
+  resetQueryError<EndpointName extends AllQueryKeys<Definitions>>(
+    endpointName: EndpointName,
+    arg: QueryArgFromAnyQueryDefinition<Definitions, EndpointName>,
+  ): ThunkWithReturnValue<
+    | QueryActionCreatorResult<Definitions[EndpointName] & { type: 'query' }>
+    | InfiniteQueryActionCreatorResult<
+        Definitions[EndpointName] & { type: 'infinitequery' }
+      >
   >
 
   /**
@@ -563,7 +594,8 @@ export interface ApiEndpointQuery<
   extends
     BuildThunksApiEndpointQuery<Definition>,
     BuildInitiateApiEndpointQuery<Definition>,
-    BuildSelectorsApiEndpointQuery<Definition, Definitions> {
+    BuildSelectorsApiEndpointQuery<Definition, Definitions>,
+    QueryRefApiEndpointQuery<Definition> {
   name: string
   /**
    * All of these are `undefined` at runtime, purely to be used in TypeScript declarations!
@@ -580,7 +612,8 @@ export interface ApiEndpointInfiniteQuery<
   extends
     BuildThunksApiEndpointInfiniteQuery<Definition>,
     BuildInitiateApiEndpointInfiniteQuery<Definition>,
-    BuildSelectorsApiEndpointInfiniteQuery<Definition, Definitions> {
+    BuildSelectorsApiEndpointInfiniteQuery<Definition, Definitions>,
+    QueryRefApiEndpointInfiniteQuery<Definition> {
   name: string
   /**
    * All of these are `undefined` at runtime, purely to be used in TypeScript declarations!
@@ -810,12 +843,25 @@ export const coreModule = ({
       getRuntime,
     })
 
+    const resetQueryError =
+      (endpointName: string, arg: unknown): ThunkWithReturnValue<unknown> =>
+      (dispatch, getState) => {
+        const endpoint = (
+          api.endpoints as Record<string, ApiEndpointQuery<any, any>>
+        )[endpointName]
+        const { isError } = endpoint.select(arg)(getState())
+        return dispatch(
+          endpoint.initiate(arg, { subscribe: false, forceRefetch: isError }),
+        )
+      }
+
     safeAssign(api.util, {
       getRunningMutationThunk,
       getRunningMutationsThunk,
       getRunningQueryThunk,
       getRunningQueriesThunk,
       getMiddlewareState,
+      resetQueryError: resetQueryError as any,
     })
 
     const { middleware, actions: middlewareActions } = buildMiddleware({
@@ -846,13 +892,46 @@ export const coreModule = ({
         >
         const endpoint = (anyApi.endpoints[endpointName] ??= {} as any)
 
+        const buildStartQuery =
+          (
+            initiate: (
+              arg: any,
+              options: {
+                subscribe: false
+                retainFor: number
+                initialPageParam?: unknown
+              },
+            ) => ThunkWithReturnValue<{ queryCacheKey: string }>,
+          ) =>
+          (
+            arg: unknown,
+            {
+              retainFor = DEFAULT_QUERY_REF_RETAIN_FOR,
+              initialPageParam,
+            }: { retainFor?: number; initialPageParam?: unknown } = {},
+          ): ThunkWithReturnValue<any> =>
+          (dispatch) => {
+            const { queryCacheKey } = dispatch(
+              initiate(arg, { subscribe: false, retainFor, initialPageParam }),
+            )
+            return createQueryRef({
+              reducerPath,
+              endpointName,
+              queryCacheKey: queryCacheKey as QueryCacheKey,
+              arg,
+              initialPageParam,
+            })
+          }
+
         if (isQueryDefinition(definition)) {
+          const initiate = buildInitiateQuery(endpointName, definition)
           safeAssign(
             endpoint as ApiEndpointQuery<any, any>,
             {
               name: endpointName,
               select: buildQuerySelector(endpointName, definition),
-              initiate: buildInitiateQuery(endpointName, definition),
+              initiate,
+              startQuery: buildStartQuery(initiate),
               getRunningQuery: buildGetRunningQuery(
                 endpointName,
                 definition,
@@ -873,16 +952,18 @@ export const coreModule = ({
           )
         }
         if (isInfiniteQueryDefinition(definition)) {
+          const initiate = buildInitiateInfiniteQuery(endpointName, definition)
           safeAssign(
             endpoint,
             {
               name: endpointName,
               select: buildInfiniteQuerySelector(endpointName, definition),
-              initiate: buildInitiateInfiniteQuery(endpointName, definition),
+              initiate,
             },
             buildMatchThunkActions(queryThunk, endpointName),
           )
           safeAssign(endpoint as ApiEndpointInfiniteQuery<any, any>, {
+            startQuery: buildStartQuery(initiate),
             getRunningQuery: buildGetRunningQuery(
               endpointName,
               definition,
