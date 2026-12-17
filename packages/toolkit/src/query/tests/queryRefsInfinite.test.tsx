@@ -421,14 +421,16 @@ describe('startQuery on an infinite endpoint', () => {
     expect(screen.getByTestId('feed').textContent).toBe('a-3')
   })
 
-  test('a ref read after its entry was removed restarts at its initialPageParam', async () => {
+  test('a serialized ref read after its entry was removed restarts at its initialPageParam', async () => {
     const t = setup({ keepUnusedDataFor: 0.01 })
-    const ref = t.store.dispatch(
+    const original = t.store.dispatch(
       t.api.endpoints.getFeed.startQuery('a', {
         initialPageParam: 3,
         retainFor: 0.01,
       }),
     )
+    const ref = JSON.parse(JSON.stringify(original)) as typeof original
+    expect(ref.initialPageParam).toBe(3)
     await t.settle('a')
     await act(() => tick(1100))
     expect(t.getEntry('a').isUninitialized).toBe(true)

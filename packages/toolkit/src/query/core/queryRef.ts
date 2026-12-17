@@ -9,21 +9,36 @@ import type {
 } from '../endpointDefinitions'
 import type { InfiniteData, QueryCacheKey } from './apiState'
 
-const queryRefKey: unique symbol = /* @__PURE__ */ Symbol.for(
-  '@reduxjs/toolkit/query/queryRef',
-) as any
-
 declare const queryRefTypes: unique symbol
 
-/** @internal */
-export interface QueryRefInternals {
-  api: object
-  endpointName: string
-  queryCacheKey: QueryCacheKey
-  arg: unknown
-  /** Infinite queries only: used if the reader has to start the request. */
-  initialPageParam?: unknown
+/**
+ * The data a query ref carries. A ref is plain data, so it survives
+ * serialization (for example, a router loader result sent from the server
+ * to the client). The reader finds the API through its own store.
+ */
+interface QueryRefFields {
+  /** Marks the object as a query ref. */
+  readonly $$rtkqQueryRef: 1
+  /** The `reducerPath` of the API this ref reads from. */
+  readonly reducerPath: string
+  /** The endpoint this ref reads from. */
+  readonly endpointName: string
+  /**
+   * The cache key of the entry this ref reads from. Informational: the
+   * reader computes the key from `arg`.
+   */
+  readonly queryCacheKey: QueryCacheKey
+  /** @internal */
+  readonly arg: unknown
+  /**
+   * Infinite queries only: used if the reader has to start the request.
+   * @internal
+   */
+  readonly initialPageParam?: unknown
 }
+
+/** @internal */
+export type QueryRefInternals = Omit<QueryRefFields, '$$rtkqQueryRef'>
 
 /**
  * An opaque reference to one query cache entry, created by
@@ -32,14 +47,11 @@ export interface QueryRefInternals {
  * Pass it to `useReadQuery` below a `<Suspense>` boundary to read the
  * entry's data. The ref holds no data itself: the reader always reads the
  * current value from the store, so refetches show up without a new ref.
+ * A ref is plain data and can be serialized, as long as the query arg can.
  */
-export interface QueryRef<D extends QueryDefinition<any, any, any, any, any>> {
-  /** The endpoint this ref reads from. */
-  readonly endpointName: string
-  /** The cache key of the entry this ref reads from. */
-  readonly queryCacheKey: QueryCacheKey
-  /** @internal */
-  readonly [queryRefKey]: QueryRefInternals
+export interface QueryRef<
+  D extends QueryDefinition<any, any, any, any, any>,
+> extends QueryRefFields {
   /**
    * Type-only. `undefined` at runtime.
    * @internal
@@ -58,13 +70,7 @@ export interface QueryRef<D extends QueryDefinition<any, any, any, any, any>> {
  */
 export interface InfiniteQueryRef<
   D extends InfiniteQueryDefinition<any, any, any, any, any>,
-> {
-  /** The endpoint this ref reads from. */
-  readonly endpointName: string
-  /** The cache key of the entry this ref reads from. */
-  readonly queryCacheKey: QueryCacheKey
-  /** @internal */
-  readonly [queryRefKey]: QueryRefInternals
+> extends QueryRefFields {
   /**
    * Type-only. `undefined` at runtime.
    * @internal
@@ -75,7 +81,6 @@ export interface InfiniteQueryRef<
     result: InfiniteData<ResultTypeFrom<D>, PageParamFrom<D>>
   }
 }
-
 /**
  * A query ref typed from a result and query arg instead of a definition.
  */
@@ -160,22 +165,58 @@ export type QueryRefApiEndpointInfiniteQuery<
 export const DEFAULT_QUERY_REF_RETAIN_FOR = 30
 
 /** @internal */
-export function createQueryRef(internals: QueryRefInternals): QueryRef<any> {
+export function createQueryRef({
+  reducerPath,
+  endpointName,
+  queryCacheKey,
+  arg,
+  initialPageParam,
+}: QueryRefInternals): QueryRef<any> {
   return Object.freeze({
-    endpointName: internals.endpointName,
-    queryCacheKey: internals.queryCacheKey,
-    [queryRefKey]: internals,
+    $$rtkqQueryRef: 1,
+    reducerPath,
+    endpointName,
+    queryCacheKey,
+    arg,
+    ...(initialPageParam !== undefined && { initialPageParam }),
   }) as QueryRef<any>
 }
 
 /** @internal */
-// Takes `unknown` because the React entry point checks refs whose types may
-// come from a different copy of the core types (for example the built
-// package), and because `useReadQuery` validates its argument at runtime.
+// Takes `unknown` because `useReadQuery` validates its argument at runtime,
+// and refs may come from a different copy of the types or from
+// deserialized data.
 export function getQueryRefInternals(
   ref: unknown,
 ): QueryRefInternals | undefined {
-  return typeof ref === 'object' && ref !== null
-    ? (ref as { [queryRefKey]?: QueryRefInternals })[queryRefKey]
-    : undefined
+  if (
+    typeof ref === 'object' &&
+    ref !== null &&
+    (ref as Partial<QueryRefFields>).$$rtkqQueryRef === 1 &&
+    typeof (ref as QueryRefFields).reducerPath === 'string' &&
+    typeof (ref as QueryRefFields).endpointName === 'string'
+  ) {
+    return ref as QueryRefInternals
+  }
+  return undefined
 }
+
+const RESOLVE_QUERY_REF_API = '@@rtkq/resolveQueryRefApi'
+
+/**
+ * @internal
+ * Dispatched by `useReadQuery` to find the API a ref belongs to in the
+ * reader's own store. The API middleware with a matching `reducerPath`
+ * returns its `api` instead of passing the action on. If no middleware
+ * matches, `dispatch` returns the action itself.
+ */
+export const resolveQueryRefApi = (reducerPath: string) => ({
+  type: RESOLVE_QUERY_REF_API,
+  payload: reducerPath,
+})
+
+/** @internal */
+export const isResolveQueryRefApi = (action: {
+  type: unknown
+}): action is ReturnType<typeof resolveQueryRefApi> =>
+  action.type === RESOLVE_QUERY_REF_API

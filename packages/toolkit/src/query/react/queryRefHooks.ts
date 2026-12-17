@@ -1,6 +1,7 @@
 import type { ThunkDispatch, UnknownAction } from '@reduxjs/toolkit'
 import type {
   ApiEndpointInfiniteQuery,
+  BaseQueryFn,
   InfiniteData,
   InfiniteQueryArgFrom,
   InfiniteQueryDefinition,
@@ -14,11 +15,13 @@ import type {
   TSHelpersId,
   TSHelpersOverride,
 } from '@reduxjs/toolkit/query'
-import { getQueryRefInternals } from '../core/queryRef'
+import { getQueryRefInternals, resolveQueryRefApi } from '../core/queryRef'
 import type {
+  UseInfiniteQueryHookResult,
   UseInfiniteQueryStateDefaultResult,
   UseInfiniteQuerySubscriptionOptions,
   UseInfiniteQuerySubscriptionResult,
+  UseQueryHookResult,
   UseQueryStateDefaultResult,
   UseQuerySubscriptionOptions,
   UseQuerySubscriptionResult,
@@ -195,8 +198,89 @@ export type UseReadQuery = {
   ): UseReadInfiniteQueryResult<D>
 }
 
-const DEFAULT_RETAIN_FOR = 30
+/**
+ * The options of `useSuspenseQuery`, which are the same as `useStartQuery`'s.
+ */
+export type UseSuspenseQueryOptions<
+  D extends QueryDefinition<any, any, any, any>,
+> = UseStartQueryOptions<D>
 
+/**
+ * A React hook that starts the request for `arg` and reads its cache entry
+ * in the same component. It suspends while the entry has no data, throws the
+ * error to the nearest error boundary when the request failed and the entry
+ * has no data, and otherwise returns the same result as `useReadQuery`.
+ *
+ * Because the component suspends before it mounts, the entry is kept by
+ * `retainFor` until it does. Requests in sibling components that each call
+ * `useSuspenseQuery` start one after another. To start them together, call
+ * `useStartQuery` above the `<Suspense>` boundary and `useReadQuery` below it.
+ *
+ * Pass `skipToken` as the arg to skip the query; the result is then the
+ * uninitialized query state and `data` is `undefined`.
+ */
+export type UseSuspenseQuery<D extends QueryDefinition<any, any, any, any>> = {
+  (
+    arg: QueryArgFrom<D>,
+    options?: UseSuspenseQueryOptions<D>,
+  ): UseReadQueryResult<D>
+  (
+    arg: QueryArgFrom<D> | SkipToken,
+    options?: UseSuspenseQueryOptions<D>,
+  ): UseReadQueryResult<D> | UseQueryHookResult<D>
+}
+
+export type TypedUseSuspenseQuery<
+  ResultType,
+  QueryArg,
+  BaseQuery extends BaseQueryFn,
+> = UseSuspenseQuery<
+  QueryDefinition<QueryArg, BaseQuery, string, ResultType, string>
+>
+
+/**
+ * The options of `useSuspenseInfiniteQuery`, which are the same as
+ * `useStartInfiniteQuery`'s.
+ */
+export type UseSuspenseInfiniteQueryOptions<
+  D extends InfiniteQueryDefinition<any, any, any, any, any>,
+> = UseStartInfiniteQueryOptions<D>
+
+/**
+ * The infinite query version of `useSuspenseQuery`. Only the first page
+ * suspends: `fetchNextPage` and `fetchPreviousPage` keep the loaded pages on
+ * screen.
+ */
+export type UseSuspenseInfiniteQuery<
+  D extends InfiniteQueryDefinition<any, any, any, any, any>,
+> = {
+  (
+    arg: InfiniteQueryArgFrom<D>,
+    options?: UseSuspenseInfiniteQueryOptions<D>,
+  ): UseReadInfiniteQueryResult<D>
+  (
+    arg: InfiniteQueryArgFrom<D> | SkipToken,
+    options?: UseSuspenseInfiniteQueryOptions<D>,
+  ): UseReadInfiniteQueryResult<D> | UseInfiniteQueryHookResult<D>
+}
+
+export type TypedUseSuspenseInfiniteQuery<
+  ResultType,
+  QueryArg,
+  PageParam,
+  BaseQuery extends BaseQueryFn,
+> = UseSuspenseInfiniteQuery<
+  InfiniteQueryDefinition<
+    QueryArg,
+    PageParam,
+    BaseQuery,
+    string,
+    ResultType,
+    string
+  >
+>
+
+const DEFAULT_RETAIN_FOR = 30
 /**
  * Thrown when React resumes a suspended `useReadQuery` but the cache entry
  * still has no data, for example because it was removed while the
@@ -218,6 +302,8 @@ export class SuspenseResolvedWithoutDataError extends Error {
 // returns without suspending.
 const dataThenables = new WeakMap<object, PromiseLike<unknown>>()
 const trackedRequests = new WeakSet<PromiseLike<unknown>>()
+// The longest `retainFor` each running request was joined with.
+const retainedRequests = new WeakMap<PromiseLike<unknown>, number>()
 
 const canBeWeakMapKey = (value: unknown): value is object =>
   (typeof value === 'object' && value !== null) || typeof value === 'function'
@@ -238,6 +324,7 @@ type SubscriptionHook = (
   options: {
     refetchOnMountOrArgChange?: boolean | number
     initialPageParam?: unknown
+    skip?: boolean
   },
 ) => {
   refetch: unknown
@@ -254,16 +341,45 @@ type QueryStateHook = (arg: any) => {
 
 type QueryRefDispatchHook = () => ThunkDispatch<any, any, UnknownAction>
 
-// The React hooks module records each api's `useDispatch`, so that
-// `useReadQuery` can start a request with the store the api's hooks use.
-// The reader finds everything else on `api.endpoints`.
-const queryRefDispatchHooks = new WeakMap<object, QueryRefDispatchHook>()
+// A ref only names its API's `reducerPath`. The React hooks module records
+// the `useDispatch` hook each `reducerPath` uses, so `useReadQuery` can reach
+// the right store (including one in a custom context). The store's API
+// middleware then hands over the API itself.
+const queryRefDispatchHooks = new Map<string, Set<QueryRefDispatchHook>>()
 
 export function registerQueryRefDispatch(
-  api: object,
+  reducerPath: string,
   useDispatch: QueryRefDispatchHook,
 ) {
-  queryRefDispatchHooks.set(api, useDispatch)
+  let hooks = queryRefDispatchHooks.get(reducerPath)
+  if (!hooks) queryRefDispatchHooks.set(reducerPath, (hooks = new Set()))
+  hooks.add(useDispatch)
+}
+
+const resolvedApis = new WeakMap<
+  object,
+  Map<string, { endpoints: Record<string, QueryRefEndpoint> }>
+>()
+
+function resolveApi(
+  dispatch: ThunkDispatch<any, any, UnknownAction>,
+  reducerPath: string,
+) {
+  let apis = resolvedApis.get(dispatch)
+  if (!apis) resolvedApis.set(dispatch, (apis = new Map()))
+  let api = apis.get(reducerPath)
+  if (!api) {
+    const result: unknown = dispatch(resolveQueryRefApi(reducerPath))
+    if (
+      typeof result === 'object' &&
+      result !== null &&
+      'endpoints' in result
+    ) {
+      api = result as { endpoints: Record<string, QueryRefEndpoint> }
+      apis.set(reducerPath, api)
+    }
+  }
+  return api
 }
 
 type QueryRefEndpoint = ApiEndpointInfiniteQuery<
@@ -338,48 +454,92 @@ export function buildStartQueryHook({
   }
 }
 
-export const useReadQuery: UseReadQuery = (
-  queryRef: QueryRef<any> | InfiniteQueryRef<any>,
-) => {
-  const internals = getQueryRefInternals(queryRef)
-  if (!internals) {
-    throw new Error(
-      'useReadQuery expects a query ref from `useStartQuery` or `api.endpoints.myEndpoint.startQuery`',
-    )
+/**
+ * Builds `useSuspenseQuery` (or `useSuspenseInfiniteQuery`) for one
+ * endpoint: the endpoint's subscription and state hooks plus the same read
+ * decision `useReadQuery` makes, so the request starts in the component that
+ * suspends on it.
+ */
+export function buildSuspenseQueryHook({
+  api,
+  endpointName,
+  useDispatch,
+  useSubscription,
+  useState,
+}: {
+  api: object & { endpoints: Record<string, unknown> }
+  endpointName: string
+  useDispatch: QueryRefDispatchHook
+  useSubscription: SubscriptionHook
+  useState: QueryStateHook
+}) {
+  return (
+    arg: unknown,
+    {
+      retainFor = DEFAULT_RETAIN_FOR,
+      ...subscriptionOptions
+    }: { retainFor?: number; initialPageParam?: unknown } = {},
+  ) => {
+    const dispatch = useDispatch()
+    const endpoint = api.endpoints[endpointName] as QueryRefEndpoint
+    // There is no `skip` option, since a skipped query has no data to
+    // suspend on. Only `skipToken` skips.
+    const subscription = useSubscription(arg, {
+      ...subscriptionOptions,
+      skip: false,
+    })
+    const result = useState(arg)
+    if (arg === skipToken) return withSubscription(result, subscription)
+    return readEntry({
+      dispatch,
+      endpoint,
+      endpointName,
+      arg,
+      initialPageParam: subscriptionOptions.initialPageParam,
+      retainFor,
+      subscription,
+      result,
+    })
   }
-  const { api, endpointName, arg, initialPageParam } = internals
-  const endpoint = (api as { endpoints: Record<string, QueryRefEndpoint> })
-    .endpoints[endpointName]
-  // A reader's hooks belong to one endpoint, and query and infinite query
-  // readers call different hooks, so the endpoint can't change between
-  // renders of the same component.
-  const readerEndpoint = useRef(endpoint)
-  if (readerEndpoint.current !== endpoint) {
-    throw new Error(
-      `useReadQuery received a ref for endpoint "${endpointName}" after reading a different endpoint. Give the reader a \`key\` that changes with the endpoint.`,
-    )
-  }
-  const useDispatch = queryRefDispatchHooks.get(api)
-  const useSubscription =
-    endpoint.useInfiniteQuerySubscription ?? endpoint.useQuerySubscription
-  const useState = endpoint.useInfiniteQueryState ?? endpoint.useQueryState
-  if (!useDispatch || !useSubscription || !useState) {
-    throw new Error(
-      `useReadQuery: the API for endpoint "${endpointName}" was not created with the React hooks module`,
-    )
-  }
+}
 
-  const dispatch = useDispatch()
-  // The ref's creator decides when to refetch. The reader only holds a
-  // subscription so the entry stays while it is mounted. For infinite
-  // queries, the reader's `fetchNextPage` and `fetchPreviousPage` come from
-  // this subscription.
-  const { refetch, fetchNextPage, fetchPreviousPage } = useSubscription(arg, {
-    refetchOnMountOrArgChange: false,
-    initialPageParam,
-  })
-  const result = useState(arg)
+function withSubscription(
+  result: object,
+  { refetch, fetchNextPage, fetchPreviousPage }: ReturnType<SubscriptionHook>,
+) {
+  return fetchNextPage
+    ? { ...result, refetch, fetchNextPage, fetchPreviousPage }
+    : { ...result, refetch }
+}
 
+/**
+ * The read decision shared by `useReadQuery` and `useSuspenseQuery`. It
+ * returns the result when the entry has data, throws the error when the
+ * request failed without data, and otherwise starts or joins the request and
+ * suspends on it.
+ */
+function readEntry({
+  dispatch,
+  endpoint,
+  endpointName,
+  arg,
+  initialPageParam,
+  retainFor,
+  subscription,
+  result,
+}: {
+  dispatch: ThunkDispatch<any, any, UnknownAction>
+  endpoint: QueryRefEndpoint
+  endpointName: string
+  arg: unknown
+  initialPageParam: unknown
+  retainFor: number
+  subscription: ReturnType<SubscriptionHook>
+  result: ReturnType<QueryStateHook>
+}): unknown {
+  // Checked before starting a request: `initiate` refetches an entry that
+  // failed without data, and a render that never commits would retry it on
+  // every attempt.
   if (
     result.isError &&
     result.currentData === undefined &&
@@ -390,35 +550,35 @@ export const useReadQuery: UseReadQuery = (
 
   if (result.currentData !== undefined) {
     reactUse?.(getSettledThenable(result.currentData))
-    return (
-      fetchNextPage
-        ? { ...result, refetch, fetchNextPage, fetchPreviousPage }
-        : { ...result, refetch }
-    ) as never
+    return withSubscription(result, subscription)
   }
 
   let promise: PromiseLike<{ data?: unknown }> | undefined = dispatch(
     endpoint.getRunningQuery(arg),
   )
-  if (!promise) {
-    // The entry was removed before this reader rendered, for example
-    // because the ref was read after its retention ran out.
+  // `initiate` starts the request if the entry is missing (never started,
+  // or removed after its retention ran out). For a running request it only
+  // adds `retainFor`, so the entry is kept until this component mounts.
+  // Each request is joined once: joining dispatches an action that is not
+  // auto-batched, which would flush pending store notifications during
+  // render on every suspended attempt.
+  if (!promise || (retainedRequests.get(promise) ?? 0) < retainFor) {
     dispatch(
-      endpoint.initiate(arg, {
-        subscribe: false,
-        retainFor: DEFAULT_RETAIN_FOR,
-        initialPageParam,
-      }),
+      endpoint.initiate(arg, { subscribe: false, retainFor, initialPageParam }),
     )
     promise = dispatch(endpoint.getRunningQuery(arg))
     if (!promise) throw new SuspenseResolvedWithoutDataError(endpointName)
+    retainedRequests.set(
+      promise,
+      Math.max(retainedRequests.get(promise) ?? 0, retainFor),
+    )
   }
+  const requestPromise = promise
 
-  if (!reactUse) throw promise
+  if (!reactUse) throw requestPromise
 
-  if (!trackedRequests.has(promise)) {
-    trackedRequests.add(promise)
-    const requestPromise = promise
+  if (!trackedRequests.has(requestPromise)) {
+    trackedRequests.add(requestPromise)
     // The promise resolves with the entry state right after the request
     // settles, so its `data` is the object the next render reads.
     requestPromise.then(
@@ -428,6 +588,76 @@ export const useReadQuery: UseReadQuery = (
       () => {},
     )
   }
-  reactUse(promise)
+  reactUse(requestPromise)
   throw new SuspenseResolvedWithoutDataError(endpointName)
+}
+
+export const useReadQuery: UseReadQuery = (
+  queryRef: QueryRef<any> | InfiniteQueryRef<any>,
+) => {
+  const internals = getQueryRefInternals(queryRef)
+  if (!internals) {
+    throw new Error(
+      'useReadQuery expects a query ref from `useStartQuery` or `api.endpoints.myEndpoint.startQuery`',
+    )
+  }
+  const { reducerPath, endpointName, arg, initialPageParam } = internals
+  const dispatchHooks = queryRefDispatchHooks.get(reducerPath)
+  if (!dispatchHooks) {
+    throw new Error(
+      `useReadQuery: no API with reducerPath "${reducerPath}" was created with the React hooks module`,
+    )
+  }
+  if (dispatchHooks.size > 1) {
+    throw new Error(
+      `useReadQuery: APIs with reducerPath "${reducerPath}" use different useDispatch hooks, so the reader can't tell which store to read from. Give each API its own reducerPath.`,
+    )
+  }
+  const [useDispatch] = dispatchHooks
+  const dispatch = useDispatch()
+  const api = resolveApi(dispatch, reducerPath)
+  const endpoint = api?.endpoints[endpointName]
+  // A reader's hooks belong to one endpoint, and query and infinite query
+  // readers call different hooks, so the endpoint can't change between
+  // renders of the same component.
+  const readerEndpoint = useRef(endpoint)
+  if (!endpoint) {
+    throw new Error(
+      api
+        ? `useReadQuery: the API at reducerPath "${reducerPath}" has no endpoint "${endpointName}"`
+        : `useReadQuery: the store has no API middleware for reducerPath "${reducerPath}"`,
+    )
+  }
+  if (readerEndpoint.current !== endpoint) {
+    throw new Error(
+      `useReadQuery received a ref for endpoint "${endpointName}" after reading a different endpoint. Give the reader a key that changes with the endpoint.`,
+    )
+  }
+  const useSubscription =
+    endpoint.useInfiniteQuerySubscription ?? endpoint.useQuerySubscription
+  const useState = endpoint.useInfiniteQueryState ?? endpoint.useQueryState
+  if (!useSubscription || !useState) {
+    throw new Error(
+      `useReadQuery: the API for endpoint "${endpointName}" was not created with the React hooks module`,
+    )
+  }
+  // The ref's creator decides when to refetch. The reader only holds a
+  // subscription so the entry stays while it is mounted. For infinite
+  // queries, the reader's `fetchNextPage` and `fetchPreviousPage` come from
+  // this subscription.
+  const subscription = useSubscription(arg, {
+    refetchOnMountOrArgChange: false,
+    initialPageParam,
+  })
+  const result = useState(arg)
+  return readEntry({
+    dispatch,
+    endpoint,
+    endpointName,
+    arg,
+    initialPageParam,
+    retainFor: DEFAULT_RETAIN_FOR,
+    subscription,
+    result,
+  }) as never
 }

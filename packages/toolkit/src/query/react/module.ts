@@ -238,6 +238,7 @@ export const reactHooksModule = ({
               useQueryState,
               useQuerySubscription,
               useStartQuery,
+              useSuspenseQuery,
             } = buildQueryHooks(endpointName)
             safeAssign(anyApi.endpoints[endpointName], {
               useQuery,
@@ -246,10 +247,13 @@ export const reactHooksModule = ({
               useQueryState,
               useQuerySubscription,
               useStartQuery,
+              useSuspenseQuery,
             })
             ;(api as any)[`use${capitalize(endpointName)}Query`] = useQuery
             ;(api as any)[`useLazy${capitalize(endpointName)}Query`] =
               useLazyQuery
+            ;(api as any)[`useSuspense${capitalize(endpointName)}Query`] =
+              useSuspenseQuery
           }
           if (isMutationDefinition(definition)) {
             const useMutation = buildMutationHook(endpointName)
@@ -264,15 +268,20 @@ export const reactHooksModule = ({
               useInfiniteQuerySubscription,
               useInfiniteQueryState,
               useStartInfiniteQuery,
+              useSuspenseInfiniteQuery,
             } = buildInfiniteQueryHooks(endpointName)
             safeAssign(anyApi.endpoints[endpointName], {
               useInfiniteQuery,
               useInfiniteQuerySubscription,
               useInfiniteQueryState,
               useStartInfiniteQuery,
+              useSuspenseInfiniteQuery,
             })
             ;(api as any)[`use${capitalize(endpointName)}InfiniteQuery`] =
               useInfiniteQuery
+            ;(api as any)[
+              `useSuspense${capitalize(endpointName)}InfiniteQuery`
+            ] = useSuspenseInfiniteQuery
           }
         },
       }

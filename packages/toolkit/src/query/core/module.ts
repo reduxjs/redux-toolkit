@@ -915,7 +915,7 @@ export const coreModule = ({
               initiate(arg, { subscribe: false, retainFor, initialPageParam }),
             )
             return createQueryRef({
-              api,
+              reducerPath,
               endpointName,
               queryCacheKey: queryCacheKey as QueryCacheKey,
               arg,

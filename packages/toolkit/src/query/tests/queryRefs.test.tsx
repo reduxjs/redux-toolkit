@@ -3,15 +3,24 @@ import type { Middleware, UnknownAction } from '@reduxjs/toolkit'
 import { configureStore } from '@reduxjs/toolkit'
 import type { QueryRef, TypedQueryRef } from '@reduxjs/toolkit/query/react'
 import {
+  buildCreateApi,
+  coreModule,
   createApi,
   fakeBaseQuery,
+  reactHooksModule,
   skipToken,
   useReadQuery,
 } from '@reduxjs/toolkit/query/react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { Component, StrictMode, Suspense, useState } from 'react'
-import { Provider } from 'react-redux'
+import { Component, createContext, StrictMode, Suspense, useState } from 'react'
+import type { ReactReduxContextValue } from 'react-redux'
+import {
+  createDispatchHook,
+  createSelectorHook,
+  createStoreHook,
+  Provider,
+} from 'react-redux'
 
 interface Post {
   id: number
@@ -596,5 +605,80 @@ describe('startQuery', () => {
     const t = setup()
     const queryRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
     expect(Object.isFrozen(queryRef)).toBe(true)
+  })
+})
+
+describe('serializable refs', () => {
+  test('a ref is plain data that survives a JSON round trip', async () => {
+    const t = setup()
+    const queryRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    const copy = JSON.parse(JSON.stringify(queryRef)) as typeof queryRef
+    expect(copy).toEqual({
+      $$rtkqQueryRef: 1,
+      reducerPath: 'api',
+      endpointName: 'getPost',
+      queryCacheKey: 'getPost(1)',
+      arg: 1,
+    })
+    await t.render(
+      <Suspense fallback={<div>fallback</div>}>
+        <t.PostReader queryRef={copy} />
+      </Suspense>,
+    )
+    expect(screen.getByText('fallback')).toBeTruthy()
+    await t.settle(1, 'data')
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    expect(t.calls).toEqual([1])
+    expect(t.subscriptionCount(1)).toBe(1)
+  })
+
+  test('the reader reads from its own store when two APIs share a reducerPath', async () => {
+    const first = setup()
+    const second = setup()
+    const queryRef = first.store.dispatch(
+      first.api.endpoints.getPost.startQuery(1),
+    )
+    await first.settle(1, 'data', ' from first')
+    await second.render(
+      <Suspense fallback={<div>fallback</div>}>
+        <second.PostReader queryRef={queryRef} />
+      </Suspense>,
+    )
+    expect(screen.getByText('fallback')).toBeTruthy()
+    expect(second.calls).toEqual([1])
+    await second.settle(1, 'data', ' from second')
+    expect(screen.getByTestId('post').textContent).toBe('post 1 from second')
+    expect(second.subscriptionCount(1)).toBe(1)
+  })
+
+  test('useReadQuery throws if the store has no API middleware for the reducerPath', async () => {
+    const t = setup()
+    const queryRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    const otherStore = configureStore({ reducer: { other: () => 0 } })
+    await act(async () => {
+      render(
+        <Provider store={otherStore}>
+          <ErrorBoundary>
+            <t.PostReader queryRef={queryRef} />
+          </ErrorBoundary>
+        </Provider>,
+      )
+    })
+    expect(screen.getByTestId('boundary').textContent).toMatch(
+      /no API middleware for reducerPath "api"/,
+    )
+  })
+
+  test('useReadQuery throws for a reducerPath no API uses', async () => {
+    const t = setup()
+    const queryRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    await t.render(
+      <ErrorBoundary>
+        <t.PostReader queryRef={{ ...queryRef, reducerPath: 'unknownApi' }} />
+      </ErrorBoundary>,
+    )
+    expect(screen.getByTestId('boundary').textContent).toMatch(
+      /no API with reducerPath "unknownApi"/,
+    )
   })
 })

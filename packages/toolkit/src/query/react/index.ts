@@ -60,6 +60,12 @@ export type {
   UseStartQuery,
   UseStartQueryOptions,
   UseStartQueryResult,
+  UseSuspenseInfiniteQuery,
+  UseSuspenseInfiniteQueryOptions,
+  UseSuspenseQuery,
+  UseSuspenseQueryOptions,
+  TypedUseSuspenseInfiniteQuery,
+  TypedUseSuspenseQuery,
 } from './queryRefHooks'
 export { SuspenseResolvedWithoutDataError, useReadQuery } from './queryRefHooks'
 export { UNINITIALIZED_VALUE } from './constants'
