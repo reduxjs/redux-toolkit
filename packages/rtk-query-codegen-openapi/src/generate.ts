@@ -444,6 +444,28 @@ export async function generateApi(
     operationMatches(filterEndpoints, operationIdTransformer)
   );
 
+  const schemas = exportAllSchemas && v3Doc.components?.schemas;
+  const endpoints = schemas ? operationDefinitions.map(prepareEndpoint) : [];
+  if (schemas) {
+    // An earlier endpoint can reference a schema named after a later endpoint's response or argument.
+    for (const { responseName, argName } of endpoints) {
+      ctx.typeAliases[responseName] ??= 1;
+      ctx.typeAliases[argName] ??= 1;
+    }
+
+    // oazapfts increments this counter even for nested references, without checking the next suffix.
+    ctx.typeAliases = new Proxy(ctx.typeAliases, {
+      get(aliases, name: string) {
+        if (!Object.hasOwn(aliases, name)) return undefined;
+        let used = aliases[name];
+        while (Object.hasOwn(aliases, name + (used + 1)) || Object.hasOwn(schemas, name + (used + 1))) {
+          used++;
+        }
+        return used;
+      },
+    });
+  }
+
   const resultFile = ts.createSourceFile(
     'someFileName.ts',
     '',
@@ -508,11 +530,8 @@ export async function generateApi(
         generateCreateApiCall({
           tag,
           endpointDefinitions: factory.createObjectLiteralExpression(
-            operationDefinitions.map((operationDefinition) =>
-              generateEndpoint({
-                operationDefinition,
-                overrides: getOverrides(operationDefinition, endpointOverrides, operationIdTransformer),
-              })
+            operationDefinitions.map((operation, index) =>
+              generateEndpoint(endpoints[index] ?? prepareEndpoint(operation))
             ),
             true
           ),
@@ -541,7 +560,7 @@ export async function generateApi(
               return regexConstants.length > 0 ? [alias, ...regexConstants] : [alias];
             })
           : ctx.aliases),
-        ...(exportAllSchemas && v3Doc.components?.schemas ? generateAllSchemaTypes(v3Doc.components.schemas, ctx) : []),
+        ...(schemas ? generateAllSchemaTypes(schemas, ctx) : []),
         ...ctx.enumAliases,
         ...(hooks
           ? [
@@ -583,11 +602,23 @@ export async function generateApi(
     return [...allTagTypes];
   }
 
+  function prepareEndpoint(operationDefinition: OperationDefinition) {
+    const overrides = getOverrides(operationDefinition, endpointOverrides, operationIdTransformer);
+    const operationName = resolveOperationName(operationDefinition, operationIdTransformer);
+    return {
+      operationDefinition,
+      overrides,
+      operationName,
+      responseName: capitalize(operationName + operationNameSuffix + responseSuffix),
+      argName: capitalize(operationName + operationNameSuffix + argSuffix),
+    };
+  }
+
   /**
    * Generates one endpoint definition, registering its response and
    * argument types along the way.
    *
-   * @param params - The operation to generate, plus the override matching it.
+   * @param params - The operation, its generated names and any matching override.
    * @returns The property assignment defining the endpoint.
    *
    * @internal
@@ -595,17 +626,10 @@ export async function generateApi(
   function generateEndpoint({
     operationDefinition,
     overrides,
-  }: {
-    /**
-     * The operation to generate an endpoint for.
-     */
-    operationDefinition: OperationDefinition;
-
-    /**
-     * The override matching the operation, if any.
-     */
-    overrides?: EndpointOverrides;
-  }) {
+    operationName,
+    responseName,
+    argName,
+  }: ReturnType<typeof prepareEndpoint>) {
     const {
       verb,
       path,
@@ -613,7 +637,6 @@ export async function generateApi(
       operation,
       operation: { responses, requestBody },
     } = operationDefinition;
-    const operationName = resolveOperationName({ verb, path, operation }, operationIdTransformer);
     const tags = tag ? getTags({ verb, pathItem }) : undefined;
     const isQuery = testIsQuery(verb, overrides);
 
@@ -660,7 +683,7 @@ export async function generateApi(
       registerInterface(
         factory.createTypeAliasDeclaration(
           [factory.createModifier(ts.SyntaxKind.ExportKeyword)],
-          capitalize(operationName + operationNameSuffix + responseSuffix),
+          responseName,
           undefined,
           ResponseType
         )
@@ -770,7 +793,7 @@ export async function generateApi(
       registerInterface(
         factory.createTypeAliasDeclaration(
           [factory.createModifier(ts.SyntaxKind.ExportKeyword)],
-          capitalize(operationName + operationNameSuffix + argSuffix),
+          argName,
           undefined,
           queryArgValues.length > 0
             ? isFlatArg
@@ -1008,25 +1031,8 @@ export async function generateApi(
     ctx: OazapftsContext
   ): (ts.InterfaceDeclaration | ts.TypeAliasDeclaration)[] {
     const existingAliases = ctx.aliases.length;
-    const aliasCounts = { ...ctx.typeAliases };
-    for (const name of Object.keys(interfaces)) {
-      aliasCounts[name] ??= 1;
-    }
-
-    // oazapfts increments this counter even for nested references, without checking the next suffix.
-    const typeAliases = new Proxy(aliasCounts, {
-      get(aliases, name: string) {
-        if (!Object.hasOwn(aliases, name)) return undefined;
-        let used = aliases[name];
-        while (Object.hasOwn(aliases, name + (used + 1)) || Object.hasOwn(schemas, name + (used + 1))) {
-          used++;
-        }
-        return used;
-      },
-    });
-    const schemaContext = { ...ctx, typeAliases };
     for (const name of Object.keys(schemas)) {
-      getRefAlias({ $ref: `#/components/schemas/${name}` }, schemaContext);
+      getRefAlias({ $ref: `#/components/schemas/${name}` }, ctx);
     }
 
     ctx.aliases.forEach(registerInterface);
