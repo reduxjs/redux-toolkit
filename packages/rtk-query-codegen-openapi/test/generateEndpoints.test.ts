@@ -1302,6 +1302,17 @@ describe('generateEndpoints return type narrowing', () => {
 });
 
 describe('exportAllSchemas options', () => {
+  test('exports hyphenated schema names as valid TypeScript identifiers', async () => {
+    const api = await generateEndpoints({
+      apiFile: './fixtures/emptyApi.ts',
+      schemaFile: resolve(__dirname, 'fixtures/fhir.yaml'),
+      exportAllSchemas: true,
+    });
+
+    expect(api.match(/export type FhirJsonResource =/g)).toHaveLength(1);
+    expect(api).toContain('export type FhirXmlResource = object;');
+  });
+
   test.each(['fixtures/petstore.json', 'fixtures/petstore.yaml'])(
     'does not expose models not attached to any endpoint when exportAllSchemas is false',
     async () => {
@@ -1318,15 +1329,16 @@ describe('exportAllSchemas options', () => {
 
   test.each(['fixtures/petstore.json', 'fixtures/petstore.yaml'])(
     'exposes models not attached to any endpoint when exportAllSchemas is true',
-    async () => {
+    async (schemaFile) => {
       const api = await generateEndpoints({
         unionUndefined: true,
         apiFile: './fixtures/emptyApi.ts',
-        schemaFile: resolve(__dirname, 'fixtures/petstore.json'),
+        schemaFile: resolve(__dirname, schemaFile),
         exportAllSchemas: true,
       });
 
       expect(api).toContain('ExtraModel');
+      expect(api).toContain('export type Address =');
     }
   );
 });

@@ -6,6 +6,7 @@ import type { OazapftsContext } from 'oazapfts/context';
 import { createContext, withMode } from 'oazapfts/context';
 import {
   getOperationName,
+  getRefAlias,
   getResponseType,
   getSchemaFromContent,
   getTypeFromResponse,
@@ -471,7 +472,7 @@ export async function generateApi(
    */
   function registerInterface(declaration: ts.InterfaceDeclaration | ts.TypeAliasDeclaration) {
     const name = declaration.name.escapedText.toString();
-    if (name in interfaces) {
+    if (Object.hasOwn(interfaces, name)) {
       throw new Error(`interface/type alias ${name} already registered`);
     }
     interfaces[name] = declaration;
@@ -998,7 +999,7 @@ export async function generateApi(
    *
    * @param schemas - Every schema declared in the document.
    * @param ctx - The `oazapfts` context holding the types generated so far.
-   * @returns One type alias per schema not already generated.
+   * @returns The new aliases, including those created while resolving nested references.
    *
    * @internal
    */
@@ -1006,10 +1007,20 @@ export async function generateApi(
     schemas: Record<string, OpenAPIV3.SchemaObject | OpenAPIV3.ReferenceObject>,
     ctx: OazapftsContext
   ): (ts.InterfaceDeclaration | ts.TypeAliasDeclaration)[] {
-    const types: (ts.InterfaceDeclaration | ts.TypeAliasDeclaration)[] = [];
+    const existingAliases = ctx.aliases.length;
+    const exportNames = new Set(
+      Object.keys(schemas).filter((name) => isValidIdentifier(name) && !Object.hasOwn(ctx.typeAliases, name))
+    );
+
+    // Reserve valid names before resolving any references, regardless of schema order.
+    for (const name of exportNames) {
+      ctx.refs[`#/components/schemas/${name}`] ??= { base: factory.createTypeReferenceNode(name) };
+      ctx.typeAliases[name] = 1;
+    }
 
     for (const [schemaName, schema] of Object.entries(schemas)) {
-      if (ctx.aliases.some((alias) => alias.name.escapedText === schemaName)) {
+      if (!exportNames.has(schemaName)) {
+        getRefAlias({ $ref: `#/components/schemas/${schemaName}` }, ctx);
         continue;
       }
 
@@ -1021,10 +1032,11 @@ export async function generateApi(
         typeNode
       );
 
-      types.push(typeAlias);
+      ctx.aliases.push(typeAlias);
     }
 
-    return types;
+    ctx.aliases.forEach(registerInterface);
+    return ctx.aliases.slice(existingAliases);
   }
 
   /**
