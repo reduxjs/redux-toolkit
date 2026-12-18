@@ -1008,38 +1008,25 @@ export async function generateApi(
     ctx: OazapftsContext
   ): (ts.InterfaceDeclaration | ts.TypeAliasDeclaration)[] {
     const existingAliases = ctx.aliases.length;
-    const exportNames = new Set(
-      Object.keys(schemas).filter((name) => isValidIdentifier(name) && !Object.hasOwn(ctx.typeAliases, name))
-    );
-
-    // Reserve valid names before resolving any references, regardless of schema order.
-    for (const name of exportNames) {
-      ctx.refs[`#/components/schemas/${name}`] ??= { base: factory.createTypeReferenceNode(name) };
-      ctx.typeAliases[name] = 1;
+    const aliasCounts = { ...ctx.typeAliases };
+    for (const name of Object.keys(interfaces)) {
+      aliasCounts[name] ??= 1;
     }
 
-    // oazapfts increments the counter without checking whether the next suffix is already taken.
-    for (const name of Object.keys(ctx.typeAliases)) {
-      while (Object.hasOwn(ctx.typeAliases, name + (ctx.typeAliases[name] + 1))) {
-        ctx.typeAliases[name]++;
-      }
-    }
-
-    for (const [schemaName, schema] of Object.entries(schemas)) {
-      if (!exportNames.has(schemaName)) {
-        getRefAlias({ $ref: `#/components/schemas/${schemaName}` }, ctx);
-        continue;
-      }
-
-      const typeNode = getTypeFromSchema(ctx, schema, schemaName);
-      const typeAlias = factory.createTypeAliasDeclaration(
-        [factory.createModifier(ts.SyntaxKind.ExportKeyword)],
-        schemaName,
-        undefined,
-        typeNode
-      );
-
-      ctx.aliases.push(typeAlias);
+    // oazapfts increments this counter even for nested references, without checking the next suffix.
+    const typeAliases = new Proxy(aliasCounts, {
+      get(aliases, name: string) {
+        if (!Object.hasOwn(aliases, name)) return undefined;
+        let used = aliases[name];
+        while (Object.hasOwn(aliases, name + (used + 1)) || Object.hasOwn(schemas, name + (used + 1))) {
+          used++;
+        }
+        return used;
+      },
+    });
+    const schemaContext = { ...ctx, typeAliases };
+    for (const name of Object.keys(schemas)) {
+      getRefAlias({ $ref: `#/components/schemas/${name}` }, schemaContext);
     }
 
     ctx.aliases.forEach(registerInterface);

@@ -17,3 +17,6 @@ components:
     Type: { type: string }
     Type2: { type: number }
     type: { type: boolean }
+    FooBar2: { type: number }
+    foo-bar: { type: string }
+    foo.bar: { type: boolean }

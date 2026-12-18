@@ -1312,6 +1312,23 @@ describe('exportAllSchemas options', () => {
     expect(api).toContain('export type Type = boolean;');
     expect(api).toContain('export type Type2 = number;');
     expect(api).toContain('export type Type3 = string;');
+    expect(api).toContain('export type FooBar = string;');
+    expect(api).toContain('export type FooBar2 = number;');
+    expect(api).toContain('export type FooBar3 = boolean;');
+  });
+
+  test('exports read and write types for nested schemas without endpoints', async () => {
+    const api = await generateEndpoints({
+      apiFile: './fixtures/emptyApi.ts',
+      schemaFile: resolve(__dirname, 'fixtures/readOnlyWriteOnly.yaml'),
+      filterEndpoints: [],
+      exportAllSchemas: true,
+    });
+
+    expect(api).toContain('export type ExampleSchemaRead =');
+    expect(api).toContain('export type ExampleSchemaWrite =');
+    expect(api).toContain('child?: ExampleSchemaRead;');
+    expect(api).toContain('child?: ExampleSchemaWrite;');
   });
 
   test('exports hyphenated schema names as valid TypeScript identifiers', async () => {
