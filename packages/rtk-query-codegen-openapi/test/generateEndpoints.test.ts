@@ -1302,6 +1302,18 @@ describe('generateEndpoints return type narrowing', () => {
 });
 
 describe('exportAllSchemas options', () => {
+  test('skips occupied suffixes when schema names resolve to the same identifier', async () => {
+    const api = await generateEndpoints({
+      apiFile: './fixtures/emptyApi.ts',
+      schemaFile: resolve(__dirname, 'fixtures/schema-keywords.yaml'),
+      exportAllSchemas: true,
+    });
+
+    expect(api).toContain('export type Type = boolean;');
+    expect(api).toContain('export type Type2 = number;');
+    expect(api).toContain('export type Type3 = string;');
+  });
+
   test('exports hyphenated schema names as valid TypeScript identifiers', async () => {
     const api = await generateEndpoints({
       apiFile: './fixtures/emptyApi.ts',

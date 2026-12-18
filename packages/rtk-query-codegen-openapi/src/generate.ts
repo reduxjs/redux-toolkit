@@ -1018,6 +1018,13 @@ export async function generateApi(
       ctx.typeAliases[name] = 1;
     }
 
+    // oazapfts increments the counter without checking whether the next suffix is already taken.
+    for (const name of Object.keys(ctx.typeAliases)) {
+      while (Object.hasOwn(ctx.typeAliases, name + (ctx.typeAliases[name] + 1))) {
+        ctx.typeAliases[name]++;
+      }
+    }
+
     for (const [schemaName, schema] of Object.entries(schemas)) {
       if (!exportNames.has(schemaName)) {
         getRefAlias({ $ref: `#/components/schemas/${schemaName}` }, ctx);

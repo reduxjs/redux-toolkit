@@ -1,0 +1,19 @@
+openapi: 3.0.0
+info:
+  title: Schema names
+  version: '1'
+paths:
+  /type:
+    get:
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/type'
+components:
+  schemas:
+    Type: { type: string }
+    Type2: { type: number }
+    type: { type: boolean }
