@@ -33,7 +33,7 @@ export const setupTests = () => {
         <HistoryRouter history={history}>
           {path ? (
             <Routes>
-              <Route path={path}>{children}</Route>
+              <Route path={path} element={children} />
             </Routes>
           ) : (
             children
