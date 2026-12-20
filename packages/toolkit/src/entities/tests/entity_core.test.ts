@@ -788,4 +788,35 @@ describe('entity adapter shared core', () => {
       a: { id: 'a', sortKey: 20, tag: 'second', revision: 1 },
     })
   })
+
+  it('keeps IDs consistent when an upsert renames an entity onto or away from a key it adds', () => {
+    type Prefixed = { id?: string; prefix?: string; sortKey?: number }
+    const selectId = (e: Prefixed) => (e.prefix ?? '') + (e.id ?? '')
+    const unsorted = createEntityAdapter<Prefixed, string>({ selectId })
+    const sorted = createEntityAdapter<Prefixed, string>({
+      selectId,
+      sortComparer: (a, b) => (a.sortKey ?? 0) - (b.sortKey ?? 0),
+    })
+
+    for (const adapter of [unsorted, sorted]) {
+      // `{ prefix: 'a' }` updates `a`, which renames it onto the `aa` added
+      // earlier in the same call
+      const ontoAdded = adapter.upsertMany(
+        adapter.getInitialState(undefined, [{ id: 'a' }]),
+        [{ id: 'aa' }, { prefix: 'a' }],
+      )
+      expect(ontoAdded.ids).toEqual(['aa'])
+      expect(ontoAdded.entities).toEqual({ aa: { id: 'a', prefix: 'a' } })
+
+      // `a` is added and then renamed to `aa` in the same call
+      const addedThenRenamed = adapter.upsertMany(adapter.getInitialState(), [
+        { id: 'a' },
+        { prefix: 'a' },
+      ])
+      expect(addedThenRenamed.ids).toEqual(['aa'])
+      expect(addedThenRenamed.entities).toEqual({
+        aa: { id: 'a', prefix: 'a' },
+      })
+    }
+  })
 })

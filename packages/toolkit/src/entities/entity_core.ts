@@ -221,8 +221,26 @@ export function createEntityCore<T, Id extends EntityId>(
       const newKey = selectIdValue(updated, selectId)
 
       if (newKey !== update.id) {
-        changes.renamed[update.id] = newKey
         delete (state.entities as Record<Id, T>)[update.id]
+
+        if (seenAdded.has(update.id)) {
+          // Added earlier in this call, so report the addition at its new key.
+          seenAdded.delete(update.id)
+          const addedIndex = changes.added.indexOf(update.id)
+          if (seenAdded.has(newKey)) {
+            changes.added.splice(addedIndex, 1)
+          } else {
+            changes.added[addedIndex] = newKey
+            seenAdded.add(newKey)
+          }
+        } else {
+          changes.renamed[update.id] = newKey
+          if (seenAdded.has(newKey)) {
+            // The existing entity replaces one added earlier in this call.
+            seenAdded.delete(newKey)
+            changes.added.splice(changes.added.indexOf(newKey), 1)
+          }
+        }
       }
 
       preparedUpdates.push({ newKey, updated })
