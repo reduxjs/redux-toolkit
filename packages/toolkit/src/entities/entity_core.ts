@@ -69,10 +69,6 @@ export function createEntityCore<T, Id extends EntityId>(
     return changes
   }
 
-  function setOne(entity: T, state: R): EntityChangeRecord<Id> {
-    return setMany([entity], state)
-  }
-
   function setMany(
     newEntities: readonly T[] | Record<Id, T>,
     state: R,
@@ -128,10 +124,6 @@ export function createEntityCore<T, Id extends EntityId>(
     })
   }
 
-  function removeOne(key: Id, state: R): EntityChangeRecord<Id> {
-    return removeMany([key], state)
-  }
-
   function removeMany(
     keysOrFilter: readonly Id[] | RemoveManyFilter<T>,
     state: R,
@@ -140,21 +132,10 @@ export function createEntityCore<T, Id extends EntityId>(
     const keys = isRemoveManyFilter(keysOrFilter)
       ? selectMatchingIds(keysOrFilter.where, state)
       : keysOrFilter
-    // `entities` keys are strings, so compare ids as strings too
-    const removedIds = new Set<string>()
-
     for (const key of keys) {
       if (key in state.entities) {
         delete (state.entities as Record<Id, T>)[key]
-        removedIds.add(String(key))
-      }
-    }
-
-    if (removedIds.size > 0) {
-      for (const id of getCurrent(state.ids as Id[])) {
-        if (removedIds.has(String(id))) {
-          changes.removed.push(id)
-        }
+        changes.removed.push(key)
       }
     }
 
@@ -171,10 +152,6 @@ export function createEntityCore<T, Id extends EntityId>(
     })
 
     return changes
-  }
-
-  function updateOne(update: Update<T, Id>, state: R): EntityChangeRecord<Id> {
-    return updateMany([update], state)
   }
 
   function updateMany(
@@ -258,10 +235,6 @@ export function createEntityCore<T, Id extends EntityId>(
     return changes
   }
 
-  function upsertOne(entity: T, state: R): EntityChangeRecord<Id> {
-    return upsertMany([entity], state)
-  }
-
   function upsertMany(
     newEntities: readonly T[] | Record<Id, T>,
     state: R,
@@ -283,18 +256,23 @@ export function createEntityCore<T, Id extends EntityId>(
     return changes
   }
 
+  const one =
+    <Arg>(many: (args: readonly Arg[], state: R) => EntityChangeRecord<Id>) =>
+    (arg: Arg, state: R) =>
+      many([arg], state)
+
   return {
     addOne,
     addMany,
-    setOne,
+    setOne: one(setMany),
     setMany,
     setAll,
-    removeOne,
+    removeOne: one<Id>(removeMany),
     removeMany,
     removeAll,
-    updateOne,
+    updateOne: one(updateMany),
     updateMany,
-    upsertOne,
+    upsertOne: one(upsertMany),
     upsertMany,
   }
 }
@@ -336,18 +314,13 @@ export function createCoreStateAdapter<T, Id extends EntityId>(
     )
   }
 
-  return {
-    addOne: operator(core.addOne),
-    addMany: operator(core.addMany),
-    setOne: operator(core.setOne),
-    setMany: operator(core.setMany),
-    setAll: operator(core.setAll),
-    removeOne: operator(core.removeOne),
-    removeMany: operator(core.removeMany),
+  const adapter = {
     removeAll: createSingleArgumentStateOperator<T, Id>(core.removeAll),
-    updateOne: operator(core.updateOne),
-    updateMany: operator(core.updateMany),
-    upsertOne: operator(core.upsertOne),
-    upsertMany: operator(core.upsertMany),
+  } as Record<string, unknown>
+  for (const [name, operation] of Object.entries(core)) {
+    if (name !== 'removeAll') {
+      adapter[name] = operator(operation as Parameters<typeof operator>[0])
+    }
   }
+  return adapter as unknown as EntityStateAdapter<T, Id>
 }
