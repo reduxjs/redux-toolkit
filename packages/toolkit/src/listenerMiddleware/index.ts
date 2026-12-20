@@ -315,14 +315,15 @@ const findListenerEntry = (
 ) => {
   const { type, effect, predicate } = getListenerEntryPropsFrom(options)
 
-  return Array.from(listenerMap.values()).find((entry) => {
+  for (const entry of listenerMap.values()) {
     const matchPredicateOrType =
       typeof type === 'string'
         ? entry.type === type
         : entry.predicate === predicate
 
-    return matchPredicateOrType && entry.effect === effect
-  })
+    if (matchPredicateOrType && entry.effect === effect) return entry
+  }
+  return undefined
 }
 
 const unsubscribeEntry = (
