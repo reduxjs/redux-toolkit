@@ -296,10 +296,13 @@ describe('entity adapter shared core', () => {
       [{ id: 'a', sortKey: 1, tag: 'kept', revision: 4 }],
       state,
     )
+    expect(state.entities).toEqual({
+      a: { id: 'a', sortKey: 1, tag: 'kept', revision: 4 },
+    })
     expect(setAllChanges).toEqual({
       added: ['a'],
       updated: [],
-      removed: ['a', 'd', 'e'],
+      removed: [],
       renamed: {},
     })
   })

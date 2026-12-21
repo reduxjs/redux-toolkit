@@ -42,29 +42,18 @@ export function createEntityCore<T, Id extends EntityId>(
 ) {
   type R = DraftableEntityState<T, Id>
 
-  function addOne(
-    entity: T,
-    state: R,
-    changes: EntityChangeRecord<Id> = createEmptyChangeRecord(),
-  ): EntityChangeRecord<Id> {
-    const key = selectIdValue(entity, selectId)
-
-    if (key in state.entities) {
-      return changes
-    }
-
-    ;(state.entities as Record<Id, T>)[key] = entity
-    changes.added.push(key)
-    return changes
-  }
-
   function addMany(
     newEntities: readonly T[] | Record<Id, T>,
     state: R,
     changes: EntityChangeRecord<Id> = createEmptyChangeRecord(),
   ): EntityChangeRecord<Id> {
+    const entities = state.entities as Record<Id, T>
     for (const entity of ensureEntitiesArray(newEntities)) {
-      addOne(entity, state, changes)
+      const key = selectIdValue(entity, selectId)
+      if (!(key in entities)) {
+        entities[key] = entity
+        changes.added.push(key)
+      }
     }
     return changes
   }
@@ -101,13 +90,24 @@ export function createEntityCore<T, Id extends EntityId>(
     return changes
   }
 
-  // Reported as removing every old entity and adding every new one, so an ID
-  // that is kept appears in both `removed` and `added`.
+  // The previous entities aren't reported in `removed`. Reading `state.ids` here
+  // would create a draft of it, and Immer would then search every new entity
+  // for nested drafts.
   function setAll(
     newEntities: readonly T[] | Record<Id, T>,
     state: R,
   ): EntityChangeRecord<Id> {
-    return setMany(newEntities, state, removeAll(state))
+    const changes = createEmptyChangeRecord<Id>()
+    const entities = {} as Record<Id, T>
+    for (const entity of ensureEntitiesArray(newEntities)) {
+      const key = selectIdValue(entity, selectId)
+      if (!(key in entities)) {
+        changes.added.push(key)
+      }
+      entities[key] = entity
+    }
+    Object.assign(state, { ids: [], entities })
+    return changes
   }
 
   function selectMatchingIds(where: Partial<T>, state: R): Id[] {
@@ -262,7 +262,7 @@ export function createEntityCore<T, Id extends EntityId>(
       many([arg], state)
 
   return {
-    addOne,
+    addOne: one(addMany),
     addMany,
     setOne: one(setMany),
     setMany,
