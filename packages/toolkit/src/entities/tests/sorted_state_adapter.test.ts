@@ -47,6 +47,52 @@ describe('Sorted State Adapter', () => {
     state = { ids: [], entities: {} }
   })
 
+  it('keeps existing and incoming ties in order when adding a batch', () => {
+    const existing = { ...TheHobbit, id: 'original' }
+    const initial = adapter.addOne(state, existing)
+    const tied = Array.from({ length: 20 }, (_, i) => ({
+      ...existing,
+      id: 'book-' + i,
+    }))
+    const next = adapter.addMany(initial, [
+      ...tied,
+      { ...existing, id: 'earlier', title: 'A' },
+    ])
+    expect(next.ids).toEqual(['earlier', 'original', ...tied.map((b) => b.id)])
+    expect(initial.ids).toEqual(['original'])
+  })
+
+  it('orders a large batch the same as adding its items one at a time', () => {
+    const numeric = createEntityAdapter<{ id: number; order: number }>({
+      sortComparer: (a, b) => a.order - b.order,
+    })
+    const initial = numeric.setAll(
+      numeric.getInitialState(),
+      Array.from({ length: 10 }, (_, i) => ({ id: i, order: i % 4 })),
+    )
+    const batch = Array.from({ length: 17 }, (_, i) => ({
+      id: 100 + i,
+      order: (i * 7) % 5,
+    }))
+
+    const oneAtATime = batch.reduce(
+      (current, item) => numeric.addOne(current, item),
+      initial,
+    )
+    const merged = numeric.addMany(initial, batch)
+    const withUpdate = createNextState(initial, (draft) => {
+      numeric.updateOne(draft, { id: 0, changes: { order: 3 } })
+      numeric.addMany(draft, batch)
+    })
+    const withUpdateOneAtATime = createNextState(initial, (draft) => {
+      numeric.updateOne(draft, { id: 0, changes: { order: 3 } })
+      for (const item of batch) numeric.addOne(draft, item)
+    })
+
+    expect(merged.ids).toEqual(oneAtATime.ids)
+    expect(withUpdate.ids).toEqual(withUpdateOneAtATime.ids)
+  })
+
   it('checks the current draft IDs for single adds and upserts', () => {
     const initial = adapter.addOne(state, TheHobbit)
     const next = createNextState(initial, (draft) => {

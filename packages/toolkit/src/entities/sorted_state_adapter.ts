@@ -41,6 +41,26 @@ export function insert<T>(
   return sortedItems
 }
 
+// Existing items come first on ties, matching `insert()`.
+function mergeSorted<T>(
+  existing: T[],
+  incoming: T[],
+  comparer: Comparer<T>,
+): T[] {
+  const merged: T[] = []
+  let index = 0
+  for (const item of incoming) {
+    while (index < existing.length && comparer(item, existing[index]) >= 0) {
+      merged.push(existing[index++])
+    }
+    merged.push(item)
+  }
+  while (index < existing.length) {
+    merged.push(existing[index++])
+  }
+  return merged
+}
+
 export function createSortedStateAdapter<T, Id extends EntityId>(
   selectId: IdSelector<T, Id>,
   comparer: Comparer<T>,
@@ -80,8 +100,16 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
           // entities that compare equal in their current order.
           sortedEntities.sort(comparer)
         }
-        for (const id of added) {
-          insert(sortedEntities, currentEntities[id], comparer)
+        if (added.length <= 16) {
+          for (const id of added) {
+            insert(sortedEntities, currentEntities[id], comparer)
+          }
+        } else {
+          sortedEntities = mergeSorted(
+            sortedEntities,
+            added.map((id) => currentEntities[id]).sort(comparer),
+            comparer,
+          )
         }
       }
 
