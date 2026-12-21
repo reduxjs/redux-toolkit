@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "skipLibCheck": false,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "baseUrl": ".",
+    "ignoreDeprecations": "6.0",
+    "paths": {
+      "@reduxjs/toolkit": ["./dist/index.d.ts"]
+    },
+    "noEmit": true
+  },
+  "files": ["./test/exactOptionalPropertyTypes.test-d.ts"]
+}
