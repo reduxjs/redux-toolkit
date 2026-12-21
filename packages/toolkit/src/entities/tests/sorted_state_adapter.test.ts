@@ -47,6 +47,36 @@ describe('Sorted State Adapter', () => {
     state = { ids: [], entities: {} }
   })
 
+  it('checks the current draft IDs for single adds and upserts', () => {
+    const initial = adapter.addOne(state, TheHobbit)
+    const next = createNextState(initial, (draft) => {
+      adapter.removeOne(draft, TheHobbit.id)
+      adapter.upsertOne(draft, { ...TheHobbit, title: 'Z' })
+      adapter.addOne(draft, TheHobbit)
+      adapter.addOne(draft, AnimalFarm)
+    })
+
+    expect(next.ids).toEqual([AnimalFarm.id, TheHobbit.id])
+    expect(next.entities[TheHobbit.id]?.title).toBe('Z')
+  })
+
+  it('upsertOne updates an existing numeric ID and adds a new one', () => {
+    const numeric = createEntityAdapter<{ id: number; order: number }>({
+      sortComparer: (a, b) => a.order - b.order,
+    })
+    const initial = numeric.setAll(numeric.getInitialState(), [
+      { id: 1, order: 1 },
+      { id: 2, order: 2 },
+    ])
+
+    const updated = numeric.upsertOne(initial, { id: 1, order: 3 })
+    expect(updated.ids).toEqual([2, 1])
+    expect(updated.entities[1]).toEqual({ id: 1, order: 3 })
+
+    const added = numeric.upsertOne(initial, { id: 3, order: 0 })
+    expect(added.ids).toEqual([3, 1, 2])
+  })
+
   it('should let you add one entity to the state', () => {
     const withOneEntity = adapter.addOne(state, TheGreatGatsby)
 

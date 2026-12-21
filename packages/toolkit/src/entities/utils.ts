@@ -56,6 +56,14 @@ export function splitAddedUpdatedEntities<T, Id extends EntityId>(
   newEntities = ensureEntitiesArray(newEntities)
 
   const existingIdsArray = getCurrent(state.ids as Id[])
+  if (newEntities.length === 1) {
+    const entity = newEntities[0]
+    const id = selectIdValue(entity, selectId)
+    return existingIdsArray.includes(id)
+      ? [[], [{ id, changes: entity }], existingIdsArray]
+      : [[entity], [], existingIdsArray]
+  }
+
   const existingIds = new Set<Id>(existingIdsArray)
 
   const added: T[] = []
