@@ -410,6 +410,109 @@ describe('skipping unneeded reducer work', () => {
     expect(reverted.provided.tags.Item[1]).toEqual([queryCacheKey])
     expect(reverted.provided.tags.Other[1]).toEqual([])
   })
+
+  test('updateProvidedBy adds a key once to each bucket, even for repeated tags', () => {
+    const api = createTagApi()
+    const { updateProvidedBy } = api.internalActions
+    const first = 'getItem(1)' as QueryCacheKey
+    const second = 'getItem(2)' as QueryCacheKey
+
+    const state = api.reducer(
+      undefined,
+      updateProvidedBy([
+        { queryCacheKey: first, providedTags: [{ type: 'Item', id: 1 }] },
+        { queryCacheKey: second, providedTags: [{ type: 'Item', id: 1 }] },
+      ]),
+    )
+
+    const repeated = api.reducer(
+      state,
+      updateProvidedBy([
+        {
+          queryCacheKey: first,
+          providedTags: [
+            { type: 'Item', id: 2 },
+            { type: 'Item', id: 1 },
+            { type: 'Item', id: 2 },
+            { type: 'Item', id: 1 },
+          ],
+        },
+      ]),
+    )
+
+    expect(repeated.provided.tags.Item[1]).toEqual([second, first])
+    expect(repeated.provided.tags.Item[2]).toEqual([first])
+  })
+
+  test('rehydration merges tag buckets without duplicating keys', () => {
+    const hydrate = createAction<CombinedState<any, any, any>>('hydrate')
+    const api = createApi({
+      baseQuery,
+      tagTypes: ['Item'],
+      endpoints: () => ({}),
+      extractRehydrationInfo(action) {
+        return hydrate.match(action) ? action.payload : undefined
+      },
+    })
+    const { updateProvidedBy } = api.internalActions
+    const first = 'getItem(1)' as QueryCacheKey
+    const second = 'getItem(2)' as QueryCacheKey
+
+    const local = api.reducer(
+      undefined,
+      updateProvidedBy([
+        { queryCacheKey: first, providedTags: [{ type: 'Item', id: 1 }] },
+      ]),
+    )
+    const incoming = api.reducer(
+      undefined,
+      updateProvidedBy([
+        { queryCacheKey: first, providedTags: [{ type: 'Item', id: 1 }] },
+        {
+          queryCacheKey: second,
+          providedTags: [
+            { type: 'Item', id: 1 },
+            { type: 'Item', id: 2 },
+          ],
+        },
+      ]),
+    )
+
+    const merged = api.reducer(local, hydrate(incoming))
+
+    expect(merged.provided.tags.Item[1]).toEqual([first, second])
+    expect(merged.provided.tags.Item[2]).toEqual([second])
+    expect(merged.provided.keys).toEqual(incoming.provided.keys)
+  })
+
+  test('rehydration removes a key from tags the incoming entry does not provide', () => {
+    const hydrate = createAction<CombinedState<any, any, any>>('hydrate')
+    const api = createApi({
+      baseQuery,
+      tagTypes: ['Item'],
+      endpoints: () => ({}),
+      extractRehydrationInfo(action) {
+        return hydrate.match(action) ? action.payload : undefined
+      },
+    })
+    const { updateProvidedBy } = api.internalActions
+    const queryCacheKey = 'getItem(1)' as QueryCacheKey
+    const provideItem = (id: number) =>
+      updateProvidedBy([
+        { queryCacheKey, providedTags: [{ type: 'Item', id }] },
+      ])
+
+    const local = api.reducer(undefined, provideItem(1))
+    const incoming = api.reducer(undefined, provideItem(2))
+
+    const hydrated = api.reducer(local, hydrate(incoming))
+    expect(hydrated.provided.tags.Item[1]).toEqual([])
+    expect(hydrated.provided.tags.Item[2]).toEqual([queryCacheKey])
+
+    const restored = api.reducer(hydrated, provideItem(1))
+    expect(restored.provided.tags.Item[1]).toEqual([queryCacheKey])
+    expect(restored.provided.tags.Item[2]).toEqual([])
+  })
 })
 
 describe('query cache entry writes', () => {

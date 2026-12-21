@@ -692,13 +692,17 @@ export function buildSlice({
             writtenKeys.add(queryCacheKey)
             removeCacheKeyFromTags(draft, queryCacheKey)
 
+            // The key is now in none of its old buckets, so a bucket can only
+            // already hold it if `providedTags` lists the same tag twice.
+            // Tracking the buckets written here avoids scanning shared buckets,
+            // which grow with the number of cache entries.
+            const writtenBuckets = new Set<QueryCacheKey[]>()
             for (const { type, id } of providedTags) {
               const subscribedQueries = ((draft.tags[type] ??= {})[
                 id ?? '__internal_without_id'
               ] ??= [])
-              const alreadySubscribed =
-                subscribedQueries.includes(queryCacheKey)
-              if (!alreadySubscribed) {
+              if (!writtenBuckets.has(subscribedQueries)) {
+                writtenBuckets.add(subscribedQueries)
                 subscribedQueries.push(queryCacheKey)
               }
             }
@@ -726,23 +730,17 @@ export function buildSlice({
         )
         .addMatcher(hasRehydrationInfo, (draft, action) => {
           const { provided } = extractRehydrationInfo(action)!
-          for (const [type, incomingTags] of Object.entries(
-            provided.tags ?? {},
-          )) {
-            for (const [id, cacheKeys] of Object.entries(incomingTags)) {
-              const subscribedQueries = ((draft.tags[type] ??= {})[
-                id ?? '__internal_without_id'
-              ] ??= [])
-              for (const queryCacheKey of cacheKeys) {
-                const alreadySubscribed =
-                  subscribedQueries.includes(queryCacheKey)
-                if (!alreadySubscribed) {
-                  subscribedQueries.push(queryCacheKey)
-                }
-                draft.keys[queryCacheKey] = provided.keys[queryCacheKey]
-              }
-            }
-          }
+          invalidationSlice.caseReducers.updateProvidedBy(
+            draft,
+            invalidationSlice.actions.updateProvidedBy(
+              Object.entries(provided.keys ?? {}).map(
+                ([queryCacheKey, providedTags]) => ({
+                  queryCacheKey: queryCacheKey as QueryCacheKey,
+                  providedTags,
+                }),
+              ),
+            ),
+          )
         })
         .addMatcher(
           isAnyOf(
