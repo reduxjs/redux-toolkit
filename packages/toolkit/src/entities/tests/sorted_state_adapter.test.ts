@@ -93,6 +93,49 @@ describe('Sorted State Adapter', () => {
     expect(withUpdate.ids).toEqual(withUpdateOneAtATime.ids)
   })
 
+  it('inserts a single added entity at its sorted position', () => {
+    const numeric = createEntityAdapter<{ id: number; order: number }>({
+      sortComparer: (a, b) => a.order - b.order,
+    })
+    const initial = numeric.setAll(numeric.getInitialState(), [
+      { id: 1, order: 10 },
+      { id: 2, order: 20 },
+      { id: 3, order: 20 },
+      { id: 4, order: 30 },
+    ])
+
+    expect(numeric.addOne(initial, { id: 9, order: 0 }).ids).toEqual([
+      9, 1, 2, 3, 4,
+    ])
+    expect(numeric.addOne(initial, { id: 9, order: 15 }).ids).toEqual([
+      1, 9, 2, 3, 4,
+    ])
+    expect(numeric.addOne(initial, { id: 9, order: 20 }).ids).toEqual([
+      1, 2, 3, 9, 4,
+    ])
+    expect(numeric.addOne(initial, { id: 9, order: 40 }).ids).toEqual([
+      1, 2, 3, 4, 9,
+    ])
+    expect(initial.ids).toEqual([1, 2, 3, 4])
+  })
+
+  it('compares a single add against entities updated earlier in the same draft', () => {
+    const numeric = createEntityAdapter<{ id: number; order: number }>({
+      sortComparer: (a, b) => a.order - b.order,
+    })
+    const initial = numeric.setAll(numeric.getInitialState(), [
+      { id: 1, order: 10 },
+      { id: 2, order: 20 },
+    ])
+
+    const next = createNextState(initial, (draft) => {
+      numeric.updateOne(draft, { id: 1, changes: { order: 30 } })
+      numeric.addOne(draft, { id: 3, order: 25 })
+    })
+
+    expect(next.ids).toEqual([2, 3, 1])
+  })
+
   it('checks the current draft IDs for single adds and upserts', () => {
     const initial = adapter.addOne(state, TheHobbit)
     const next = createNextState(initial, (draft) => {

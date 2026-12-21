@@ -74,8 +74,26 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
         return
       }
 
-      const currentEntities = getCurrent(state.entities) as Record<Id, T>
       const currentIds = getCurrent(state.ids as Id[])
+      if (
+        added.length === 1 &&
+        updated.length === 0 &&
+        removed.length === 0 &&
+        Object.keys(renamed).length === 0
+      ) {
+        // Only the entities visited by binary search need a current snapshot.
+        const id = added[0]
+        const entities = state.entities as Record<Id, T>
+        const item = getCurrent(entities[id])
+        const index = findInsertIndex(currentIds, id, (_, existingId) =>
+          comparer(item, getCurrent(entities[existingId])),
+        )
+        const ids = [...currentIds]
+        ids.splice(index, 0, id)
+        state.ids = ids
+        return
+      }
+      const currentEntities = getCurrent(state.entities) as Record<Id, T>
 
       // Removed entities are already gone from `entities`, so the lookup
       // below skips their IDs.
