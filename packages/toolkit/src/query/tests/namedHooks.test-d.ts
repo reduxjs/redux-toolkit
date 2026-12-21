@@ -128,9 +128,17 @@ describe('named hook keys', () => {
     expectTypeOf(injected.useSuspenseGetBQuery).toEqualTypeOf(
       injected.endpoints.getB.useSuspenseQuery,
     )
-    expectTypeOf(injected.useSuspenseGetPagesInfiniteQuery).toEqualTypeOf(
-      injected.endpoints.getPages.useSuspenseInfiniteQuery,
-    )
+    // `toEqualTypeOf` on the whole overloaded infinite hook hits TS2589
+    // (excessively deep) on TS 5.6-5.8 and on TS nightly, so check assignability both ways instead.
+    const namedSuspenseInfinite: typeof injected.endpoints.getPages.useSuspenseInfiniteQuery =
+      injected.useSuspenseGetPagesInfiniteQuery
+    const endpointSuspenseInfinite: typeof injected.useSuspenseGetPagesInfiniteQuery =
+      injected.endpoints.getPages.useSuspenseInfiniteQuery
+    expectTypeOf(namedSuspenseInfinite).not.toBeAny()
+    expectTypeOf(endpointSuspenseInfinite).not.toBeAny()
+    expectTypeOf(
+      injected.useSuspenseGetPagesInfiniteQuery('a').data.pages,
+    ).toEqualTypeOf<number[][]>()
     expectTypeOf(enhanced.useSuspenseGetAQuery(1).data).toEqualTypeOf<number>()
     expectTypeOf(enhanced.useGetAQuery).toEqualTypeOf(
       enhanced.endpoints.getA.useQuery,
