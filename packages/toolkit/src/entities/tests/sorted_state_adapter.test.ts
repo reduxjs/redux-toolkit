@@ -1205,11 +1205,14 @@ describe('Sorted State Adapter', () => {
     ]
 
     const afterSetAll = adapter.setAll(adapter.getInitialState(), items)
-    expect(afterSetAll.ids).toHaveLength(1)
+    expect(afterSetAll.ids).toEqual(['1'])
     expect(afterSetAll.entities[1]).toBe(items[1])
+    expect(
+      adapter.upsertOne(afterSetAll, { id: '1', order: 3 }).entities[1],
+    ).toEqual({ id: '1', order: 3 })
 
     const afterSetMany = adapter.setMany(adapter.getInitialState(), items)
-    expect(afterSetMany.ids).toHaveLength(1)
+    expect(afterSetMany.ids).toEqual(['1'])
     expect(afterSetMany.entities[1]).toBe(items[1])
   })
 

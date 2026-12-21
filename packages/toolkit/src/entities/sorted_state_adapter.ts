@@ -82,9 +82,10 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
         Object.keys(renamed).length === 0
       ) {
         // Only the entities visited by binary search need a current snapshot.
-        const id = added[0]
         const entities = state.entities as Record<Id, T>
-        const item = getCurrent(entities[id])
+        const item = getCurrent(entities[added[0]])
+        // `setAll` can replace an entity added as `1` with one whose ID is `'1'`.
+        const id = selectIdValue(item, selectId)
         const index = findInsertIndex(currentIds, id, (_, existingId) =>
           comparer(item, getCurrent(entities[existingId])),
         )
