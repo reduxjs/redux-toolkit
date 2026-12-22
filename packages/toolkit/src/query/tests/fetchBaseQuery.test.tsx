@@ -1894,6 +1894,27 @@ describe('timeout', () => {
     })
   })
 
+  test.each([Infinity, 2 ** 31])(
+    'does not time out early when timeout is %d',
+    async (timeout) => {
+      const timeoutBaseQuery = fetchBaseQuery({
+        baseUrl,
+        timeout,
+        fetchFn: (request) =>
+          new Promise((resolve, reject) => {
+            const { signal } = request as Request
+            signal.addEventListener('abort', () => reject(signal.reason))
+            setTimeout(() => resolve(HttpResponse.json({ value: 1 })), 50)
+          }),
+      })
+
+      const result = await timeoutBaseQuery('/success', commonBaseQueryApi, {})
+
+      expect(result.error).toBeUndefined()
+      expect(result.data).toEqual({ value: 1 })
+    },
+  )
+
   describe('timer cleanup', () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

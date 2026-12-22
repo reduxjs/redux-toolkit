@@ -252,7 +252,8 @@ export function fetchBaseQuery({
       ...rest
     } = typeof arg == 'string' ? { url: arg } : arg
 
-    const timeoutController = timeout ? timeoutSignal(timeout) : undefined
+    const timeoutController =
+      timeout && timeout !== Infinity ? timeoutSignal(timeout) : undefined
     let composedSignal: ReturnType<typeof anySignal> | undefined
     try {
       let config: RequestInit = {
