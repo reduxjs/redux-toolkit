@@ -144,7 +144,7 @@ export type FetchBaseQueryArgs = {
   ) => Promise<Response>
   paramsSerializer?: (params: Record<string, any>) => string
   /**
-   * By default, we only check for 'application/json' and 'application/vnd.api+json' as the content-types for json. If you need to support another format, you can pass
+   * By default, we only check for 'application/json', 'application/vnd.api+json', and the configured `jsonContentType` as the content-types for json. If you need to support another format, you can pass
    * in a predicate function for your given api to get the same automatic stringifying behavior
    * @example
    * ```ts
@@ -226,8 +226,10 @@ export function fetchBaseQuery({
   prepareHeaders = (x) => x,
   fetchFn = defaultFetchFn,
   paramsSerializer,
-  isJsonContentType = defaultIsJsonContentType,
   jsonContentType = 'application/json',
+  isJsonContentType = (headers) =>
+    defaultIsJsonContentType(headers) ||
+    headers.get('content-type') === jsonContentType,
   jsonReplacer,
   timeout: defaultTimeout,
   responseHandler: globalResponseHandler,
