@@ -671,6 +671,7 @@ export function buildThunks<
 
     const isQuery = arg.type === ENDPOINT_QUERY
     const forceQueryFn = isQuery ? arg[forceQueryFnSymbol] : undefined
+    let requestQueryArg: unknown = arg.originalArgs
 
     try {
       let transformResponse: TransformCallback = defaultTransformResponse
@@ -739,6 +740,7 @@ export function buildThunks<
             {}, // we don't have a meta yet, so we can't pass it
           )
         }
+        requestQueryArg = finalQueryArg
 
         if (forceQueryFn) {
           // upsertQueryData relies on this to pass in the user-provided value
@@ -991,7 +993,7 @@ export function buildThunks<
           let transformedErrorResponse = await transformErrorResponse(
             value,
             meta,
-            arg.originalArgs,
+            requestQueryArg,
           )
           if (
             errorResponseSchema &&
