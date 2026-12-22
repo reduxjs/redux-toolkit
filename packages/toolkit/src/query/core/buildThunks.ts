@@ -774,7 +774,7 @@ export function buildThunks<
             err = `${what} did not return anything.`
           } else if (typeof result !== 'object') {
             err = `${what} did not return an object.`
-          } else if (result.error && result.data) {
+          } else if (result.error != null && result.data != null) {
             err = `${what} returned an object containing both \`error\` and \`result\`.`
           } else if (result.error === undefined && result.data === undefined) {
             err = `${what} returned an object containing neither a valid \`error\` and \`result\`. At least one of them should not be \`undefined\``

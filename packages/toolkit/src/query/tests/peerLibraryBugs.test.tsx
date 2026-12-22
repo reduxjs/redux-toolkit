@@ -33,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
 })
 
 // https://github.com/vercel/swr/pull/4118
@@ -103,6 +104,29 @@ describe('falsy errors', () => {
     const result = await store.dispatch(api.endpoints.item.initiate())
     expect(result.isSuccess).toBe(true)
     expect(result.data).toBe('ok')
+  })
+
+  test('a result with data and { error: "" } is an error, with a dev warning', async () => {
+    vi.stubEnv('NODE_ENV', 'development')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const api = createApi({
+      baseQuery: (() => ({
+        data: 'ok',
+        error: '',
+      })) as unknown as BaseQueryFn,
+      endpoints: (build) => ({
+        item: build.query<string, void>({ query: () => '' }),
+      }),
+    })
+    const { store } = setupApiStore(api, undefined, {
+      withoutTestLifecycles: true,
+    })
+    const result = await store.dispatch(api.endpoints.item.initiate())
+    expect(result.isError).toBe(true)
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.stringContaining('containing both `error` and `result`'),
+      { data: 'ok', error: '' },
+    )
   })
 
   test('retry() retries a baseQuery that returns { error: "" }', async () => {
@@ -373,6 +397,10 @@ describe('subscriptions and remounts', () => {
       await act(() => flush())
       requests.mockClear()
 
+      rerender(<App arg="b" mode="hidden" />)
+      await act(() => flush())
+      expect(requests).not.toHaveBeenCalled()
+
       rerender(<App arg="b" mode="visible" />)
       await act(() => flush())
       expect(requests.mock.calls).toEqual([['b']])
@@ -381,7 +409,7 @@ describe('subscriptions and remounts', () => {
   )
 
   // https://github.com/TanStack/query/pull/12489
-  test('initiate() resolves with fresh data when its tag is invalidated mid-request', async () => {
+  test('initiate() still resolves when its tag is invalidated mid-request, and the cache gets fresh data', async () => {
     const gate = createDeferred<void>()
     let version = 1
     respond = async () => {
@@ -395,7 +423,7 @@ describe('subscriptions and remounts', () => {
     storeRef.store.dispatch(api.util.invalidateTags(['Item']))
     gate.resolve()
     const result = await request
-    expect(result.isSuccess).toBe(true)
+    expect(result.data).toBe('v1')
 
     await flush()
     expect(storeRef.store.getState().api.queries['item("a")']?.data).toBe('v2')
