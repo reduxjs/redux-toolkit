@@ -82,10 +82,9 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
         Object.keys(renamed).length === 0
       ) {
         // Only the entities visited by binary search need a current snapshot.
+        const id = added[0]
         const entities = state.entities as Record<Id, T>
-        const item = getCurrent(entities[added[0]])
-        // `setAll` can replace an entity added as `1` with one whose ID is `'1'`.
-        const id = selectIdValue(item, selectId)
+        const item = getCurrent(entities[id])
         const index = findInsertIndex(currentIds, id, (_, existingId) =>
           comparer(item, getCurrent(entities[existingId])),
         )
@@ -111,24 +110,20 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
         }
       }
 
-      if (sortedEntities.length === 0) {
-        sortedEntities = added.map((id) => currentEntities[id]).sort(comparer)
+      if (updated.length > 0) {
+        // The array is mostly sorted already, and a stable sort keeps
+        // entities that compare equal in their current order.
+        sortedEntities.sort(comparer)
+      }
+      if (added.length > 16) {
+        sortedEntities = mergeSorted(
+          sortedEntities,
+          added.map((id) => currentEntities[id]).sort(comparer),
+          comparer,
+        )
       } else {
-        if (updated.length > 0) {
-          // The array is mostly sorted already, and a stable sort keeps
-          // entities that compare equal in their current order.
-          sortedEntities.sort(comparer)
-        }
-        if (added.length <= 16) {
-          for (const id of added) {
-            insert(sortedEntities, currentEntities[id], comparer)
-          }
-        } else {
-          sortedEntities = mergeSorted(
-            sortedEntities,
-            added.map((id) => currentEntities[id]).sort(comparer),
-            comparer,
-          )
+        for (const id of added) {
+          insert(sortedEntities, currentEntities[id], comparer)
         }
       }
 

@@ -19,6 +19,8 @@ interface TestItem<Id extends EntityId = string> {
   revision: number
 }
 
+type MixedIdItem = { id: number | string; order: number }
+
 const selectTestId: IdSelector<TestItem, string> = (item) => item.id
 const sortByKeyThenId: Comparer<TestItem<EntityId>> = (a, b) =>
   a.sortKey - b.sortKey || String(a.id).localeCompare(String(b.id))
@@ -419,5 +421,69 @@ describe('entity adapter shared core', () => {
         aa: { id: 'a', prefix: 'a' },
       })
     }
+  })
+
+  describe.each([
+    ['unsorted', undefined],
+    ['sorted', (a: MixedIdItem, b: MixedIdItem) => a.order - b.order],
+  ])('%s adapter when 1 and "1" are both used', (_, sortComparer) => {
+    const adapter = createEntityAdapter<MixedIdItem>({ sortComparer })
+    const other = { id: 5, order: 0 }
+    const numeric = { id: 1, order: 1 }
+    const string = { id: '1', order: 2 }
+    const empty = adapter.getInitialState()
+    const existing = adapter.setAll(empty, [other, numeric])
+
+    it.each([
+      ['setAll', adapter.setAll(existing, [numeric, string]), ['1']],
+      [
+        'setAll, back to the first ID',
+        adapter.setAll(empty, [numeric, string, numeric]),
+        [1],
+      ],
+      ['setMany', adapter.setMany(empty, [numeric, string]), ['1']],
+      [
+        'setMany over an existing entity',
+        adapter.setMany(existing, [string]),
+        [5, '1'],
+      ],
+      [
+        'setMany over an existing entity, back to the first ID',
+        adapter.setMany(existing, [string, numeric]),
+        [5, 1],
+      ],
+      ['setOne', adapter.setOne(existing, string), [5, '1']],
+      [
+        'updateOne that changes the ID',
+        adapter.updateOne(existing, { id: '1', changes: { id: '1' } }),
+        [5, '1'],
+      ],
+      [
+        'updateOne that keeps the ID',
+        adapter.updateOne(existing, { id: '1', changes: { order: 3 } }),
+        [5, 1],
+      ],
+      [
+        'upsertMany',
+        adapter.upsertMany(empty, [numeric, string, string]),
+        ['1'],
+      ],
+      [
+        'upsertMany, once per ID type',
+        adapter.upsertMany(empty, [numeric, string]),
+        ['1'],
+      ],
+      ['upsertOne', adapter.upsertOne(existing, string), [5, '1']],
+    ])('stores the ID of the final entity: %s', (_name, state, ids) => {
+      expect(state.ids).toEqual(ids)
+      expect(state.ids).toEqual(state.ids.map((id) => state.entities[id].id))
+    })
+
+    it('applies an upsert whose ID has a different type than the stored one', () => {
+      expect(adapter.upsertOne(existing, string).entities[1]).toEqual(string)
+      expect(adapter.upsertMany(empty, [numeric, string]).entities[1]).toEqual(
+        string,
+      )
+    })
   })
 })

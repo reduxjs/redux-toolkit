@@ -1098,7 +1098,7 @@ describe('Sorted State Adapter', () => {
           // Will overwrite `state.ids` with a plain array
           adapter.removeAll(state)
 
-          // will call `splitAddedUpdatedEntities` and call `current(state.ids)`
+          // Reads `state.ids` while it's a plain array
           adapter.upsertMany(state, [book1])
         },
       },
@@ -1122,7 +1122,7 @@ describe('Sorted State Adapter', () => {
           // Will overwrite `state.ids` with a plain array
           adapter.removeAll(state)
 
-          // will call `splitAddedUpdatedEntities` and call `current(state.ids)`
+          // Reads `state.ids` while it's a plain array
           adapter.addOne(state, book1)
           adapter.addOne(state, book2)
         },
