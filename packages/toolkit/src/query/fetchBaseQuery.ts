@@ -144,7 +144,7 @@ export type FetchBaseQueryArgs = {
   ) => Promise<Response>
   paramsSerializer?: (params: Record<string, any>) => string
   /**
-   * By default, we only check for 'application/json' and 'application/vnd.api+json' as the content-types for json. If you need to support another format, you can pass
+   * By default, we only check for 'application/json', 'application/vnd.api+json', and the configured `jsonContentType` as the content-types for json. If you need to support another format, you can pass
    * in a predicate function for your given api to get the same automatic stringifying behavior
    * @example
    * ```ts
@@ -226,7 +226,9 @@ export function fetchBaseQuery({
   prepareHeaders = (x) => x,
   fetchFn = defaultFetchFn,
   paramsSerializer,
-  isJsonContentType = defaultIsJsonContentType,
+  isJsonContentType = (headers) =>
+    defaultIsJsonContentType(headers) ||
+    headers.get('content-type') === jsonContentType,
   jsonContentType = 'application/json',
   jsonReplacer,
   timeout: defaultTimeout,
@@ -297,21 +299,11 @@ export function fetchBaseQuery({
         config.headers.delete('content-type')
       }
 
-      // A `jsonContentType` set here marks the body as JSON, even when the
-      // default `isJsonContentType` does not match it (e.g.
-      // `application/merge-patch+json`). A custom `isJsonContentType` decides.
-      let setJsonContentType = false
       if (!config.headers.has('content-type') && bodyIsJsonifiable) {
         config.headers.set('content-type', jsonContentType)
-        setJsonContentType = true
       }
 
-      if (
-        bodyIsJsonifiable &&
-        ((setJsonContentType &&
-          isJsonContentType === defaultIsJsonContentType) ||
-          isJsonContentType(config.headers))
-      ) {
+      if (bodyIsJsonifiable && isJsonContentType(config.headers)) {
         config.body = JSON.stringify(config.body, jsonReplacer)
       }
 

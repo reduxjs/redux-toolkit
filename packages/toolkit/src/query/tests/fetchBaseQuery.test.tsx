@@ -549,6 +549,30 @@ describe('fetchBaseQuery', () => {
       expect(request.body).toEqual({ a: 1 })
     })
 
+    it('stringifies the body when an explicit content-type matches jsonContentType', async () => {
+      const baseQuery = fetchBaseQuery({
+        baseUrl,
+        jsonContentType: 'application/merge-patch+json',
+      })
+
+      let request: any
+      ;({ data: request } = await baseQuery(
+        {
+          url: '/echo',
+          body: { a: 1 },
+          method: 'POST',
+          headers: { 'content-type': 'application/merge-patch+json' },
+        },
+        commonBaseQueryApi,
+        {},
+      ))
+
+      expect(request.headers['content-type']).toBe(
+        'application/merge-patch+json',
+      )
+      expect(request.body).toEqual({ a: 1 })
+    })
+
     it('leaves the body to a custom isJsonContentType that rejects the set jsonContentType', async () => {
       const isJsonContentType = vi.fn(() => false)
       const baseQuery = fetchBaseQuery({
