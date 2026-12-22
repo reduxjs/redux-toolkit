@@ -382,6 +382,10 @@ export function buildSlice({
     }
   }
 
+  // Entries that were in flight when the state was saved are not rehydrated
+  const shouldRehydrateQuery = (entry: QueryState<any>[string]) =>
+    entry?.status === STATUS_FULFILLED || entry?.status === STATUS_REJECTED
+
   const querySlice = createSlice({
     name: `${reducerPath}/queries`,
     initialState: initialState as QueryState<any>,
@@ -578,11 +582,7 @@ export function buildSlice({
         .addMatcher(hasRehydrationInfo, (draft, action) => {
           const { queries } = extractRehydrationInfo(action)!
           for (const [key, entry] of Object.entries(queries)) {
-            if (
-              // do not rehydrate entries that were currently in flight.
-              entry?.status === STATUS_FULFILLED ||
-              entry?.status === STATUS_REJECTED
-            ) {
+            if (shouldRehydrateQuery(entry)) {
               draft[key] = entry
             }
           }
@@ -729,16 +729,19 @@ export function buildSlice({
           },
         )
         .addMatcher(hasRehydrationInfo, (draft, action) => {
-          const { provided } = extractRehydrationInfo(action)!
+          const { provided, queries } = extractRehydrationInfo(action)!
           invalidationSlice.caseReducers.updateProvidedBy(
             draft,
             invalidationSlice.actions.updateProvidedBy(
-              Object.entries(provided.keys ?? {}).map(
-                ([queryCacheKey, providedTags]) => ({
+              Object.entries(provided.keys ?? {})
+                // A skipped entry keeps its local data, so it keeps its local tags
+                .filter(([queryCacheKey]) =>
+                  shouldRehydrateQuery(queries[queryCacheKey]),
+                )
+                .map(([queryCacheKey, providedTags]) => ({
                   queryCacheKey: queryCacheKey as QueryCacheKey,
                   providedTags,
-                }),
-              ),
+                })),
             ),
           )
         })
