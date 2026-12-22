@@ -1,4 +1,5 @@
 import { server } from '@internal/query/tests/mocks/server'
+import { configureStore } from '@reduxjs/toolkit'
 import type { InfiniteQueryActionCreatorResult } from '@reduxjs/toolkit/query/react'
 import {
   QueryStatus,
@@ -2001,9 +2002,10 @@ describe('infinite query page fetching and refetching', () => {
       maxPages?: number
       failOnHit?: number
       hasNext?: () => boolean
+      waitForPage?: () => Promise<void> | undefined
     } = {},
   ) => {
-    const { maxPages, failOnHit, hasNext = () => true } = options
+    const { maxPages, failOnHit, hasNext = () => true, waitForPage } = options
     const requestedParams: number[] = []
     let hit = 0
     const getNextPageParam = vi.fn(
@@ -2022,13 +2024,14 @@ describe('infinite query page fetching and refetching', () => {
             getPreviousPageParam: (_firstPage, _allPages, firstPageParam) =>
               firstPageParam > 0 ? firstPageParam - 1 : undefined,
           },
-          queryFn({ pageParam }) {
-            hit++
+          async queryFn({ pageParam }) {
+            const currentHit = ++hit
             requestedParams.push(pageParam)
-            if (hit === failOnHit) {
+            await waitForPage?.()
+            if (currentHit === failOnHit) {
               return { error: { status: 500, data: 'page failed' } }
             }
-            return { data: { page: pageParam, hit } }
+            return { data: { page: pageParam, hit: currentHit } }
           },
         }),
       }),
@@ -2096,6 +2099,58 @@ describe('infinite query page fetching and refetching', () => {
     expect(getPageParams()).toEqual([0, 1, 2])
 
     first.unsubscribe()
+  })
+
+  // https://github.com/TanStack/query/pull/10476
+  test('aborting a refetch stops it from requesting the remaining pages', async () => {
+    let pageGate: Promise<void> | undefined
+    const { api, store, requestedParams } = makeInfiniteApi({
+      waitForPage: () => pageGate,
+    })
+    const { initiate } = api.endpoints.pages
+
+    await store.dispatch(initiate('x'))
+    await store.dispatch(initiate('x', { direction: 'forward' }))
+    await store.dispatch(initiate('x', { direction: 'forward' }))
+    expect(requestedParams).toEqual([0, 1, 2])
+
+    requestedParams.length = 0
+    let releasePage = () => {}
+    pageGate = new Promise((resolve) => {
+      releasePage = resolve
+    })
+    const refetch = store.dispatch(initiate('x', { forceRefetch: true }))
+    await delay(1)
+    expect(requestedParams).toEqual([0])
+
+    refetch.abort()
+    expect((await refetch).isError).toBe(true)
+
+    releasePage()
+    await delay(5)
+    expect(requestedParams).toEqual([0])
+  })
+
+  // https://github.com/TanStack/query/pull/10074
+  test('a restored pending entry with cached pages does not duplicate them', async () => {
+    const { api, store: donor } = makeInfiniteApi()
+    const { initiate } = api.endpoints.pages
+
+    await donor.dispatch(initiate('x'))
+    await donor.dispatch(initiate('x', { direction: 'forward' }))
+    const refetch = donor.dispatch(initiate('x', { forceRefetch: true }))
+    const saved = donor.getState().api
+    expect(saved.queries['pages("x")']?.status).toBe('pending')
+    await refetch
+
+    const store = configureStore({
+      reducer: { api: api.reducer },
+      middleware: (gdm) => gdm().concat(api.middleware),
+      preloadedState: { api: { ...saved, subscriptions: {} } },
+    })
+    const result = await store.dispatch(initiate('x'))
+    expect(result.data?.pageParams).toEqual([0, 1])
+    expect(result.data?.pages.map(({ page }) => page)).toEqual([0, 1])
   })
 
   test('a page failure during a refetch rejects the refetch and keeps the previously cached pages', async () => {

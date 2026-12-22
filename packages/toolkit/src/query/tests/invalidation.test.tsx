@@ -415,6 +415,23 @@ describe('delayed invalidation', () => {
     expect(counts.provider).toBe(2)
   })
 
+  // https://github.com/TanStack/query/pull/12489
+  test('initiate() still resolves when its tag is invalidated mid-request, and the entry refetches', async () => {
+    const { api, store, counts, providerGate } = setupDelayedApi()
+    const request = store.dispatch(api.endpoints.provider.initiate())
+    await delay(1)
+
+    store.dispatch(api.util.invalidateTags(['Post']))
+    providerGate.releaseOldest()
+    expect((await request).data).toBe(1)
+
+    await waitFor(() => expect(counts.provider).toBe(2))
+    providerGate.releaseOldest()
+    await waitFor(() =>
+      expect(store.getState().api.queries['provider(undefined)']?.data).toBe(2),
+    )
+  })
+
   test('with invalidationBehavior "immediately", api.util.invalidateTags is not held back', async () => {
     const { api, store, counts, startProviderAndUnrelated } =
       setupDelayedApi('immediately')
