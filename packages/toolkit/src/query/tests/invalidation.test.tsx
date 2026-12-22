@@ -1,3 +1,4 @@
+import { configureStore } from '@reduxjs/toolkit'
 import type { TagDescription } from '@reduxjs/toolkit/query'
 import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query'
 import { waitFor } from '@testing-library/react'
@@ -432,6 +433,44 @@ describe('delayed invalidation', () => {
     )
   })
 
+  test('an invalidation is held back while another mutation is running', async () => {
+    const mutationGate = createGate()
+    let queryCount = 0
+    const api = createApi({
+      baseQuery: fakeBaseQuery(),
+      tagTypes: ['Post'],
+      endpoints: (build) => ({
+        getPosts: build.query<number, void>({
+          queryFn: () => ({ data: ++queryCount }),
+          providesTags: ['Post'],
+        }),
+        update: build.mutation<null, void>({
+          queryFn: () => ({ data: null }),
+          invalidatesTags: ['Post'],
+        }),
+        slowUpdate: build.mutation<null, void>({
+          queryFn: async () => {
+            await mutationGate.wait()
+            return { data: null }
+          },
+        }),
+      }),
+    })
+    const { store } = setupApiStore(api, undefined, {
+      withoutTestLifecycles: true,
+    })
+    await store.dispatch(api.endpoints.getPosts.initiate())
+
+    const slowUpdate = store.dispatch(api.endpoints.slowUpdate.initiate())
+    await store.dispatch(api.endpoints.update.initiate())
+    await delay(5)
+    expect(queryCount).toBe(1)
+
+    mutationGate.releaseOldest()
+    await slowUpdate
+    await waitFor(() => expect(queryCount).toBe(2))
+  })
+
   test('with invalidationBehavior "immediately", api.util.invalidateTags is not held back', async () => {
     const { api, store, counts, startProviderAndUnrelated } =
       setupDelayedApi('immediately')
@@ -464,7 +503,13 @@ describe('immediate invalidation of running requests', () => {
   // Every query only settles when its gate is released
   function setupImmediateApi() {
     const gate = createGate()
-    const counts = { provider: 0, laterProvider: 0, pages: 0, post: 0 }
+    const counts = {
+      provider: 0,
+      laterProvider: 0,
+      pages: 0,
+      post: 0,
+      manyTags: 0,
+    }
     const api = createApi({
       invalidationBehavior: 'immediately',
       baseQuery: fakeBaseQuery(),
@@ -494,6 +539,14 @@ describe('immediate invalidation of running requests', () => {
             return { data: result }
           },
           providesTags: [{ type: 'Post', id: 1 }],
+        }),
+        manyTags: build.query<number, void>({
+          queryFn: async () => {
+            const result = ++counts.manyTags
+            await gate.wait()
+            return { data: result }
+          },
+          providesTags: [{ type: 'Post', id: 1 }, 'Other'],
         }),
         pages: build.infiniteQuery<number, void, number>({
           infiniteQueryOptions: {
@@ -562,6 +615,63 @@ describe('immediate invalidation of running requests', () => {
     await waitFor(() => expect(counts.post).toBe(2))
   })
 
+  test('a different id than the running request provides is ignored', async () => {
+    const { api, store, counts, gate } = setupImmediateApi()
+    store.dispatch(api.endpoints.post.initiate())
+    await delay(1)
+
+    store.dispatch(api.util.invalidateTags([{ type: 'Post', id: 2 }]))
+    gate.releaseOldest()
+    await delay(5)
+    expect(store.getState().api.queries['post(undefined)']?.data).toBe(1)
+    expect(counts.post).toBe(1)
+  })
+
+  test('one matching tag among several refetches a running request', async () => {
+    const { api, store, counts, gate } = setupImmediateApi()
+    store.dispatch(api.endpoints.manyTags.initiate())
+    await delay(1)
+
+    store.dispatch(api.util.invalidateTags([{ type: 'Post', id: 8 }]))
+    store.dispatch(api.util.invalidateTags([{ type: 'Post', id: 9 }, 'Other']))
+    gate.releaseOldest()
+    await waitFor(() => expect(counts.manyTags).toBe(2))
+    gate.releaseOldest()
+  })
+
+  test('every request running during an invalidation refetches, whichever settles first', async () => {
+    const { api, store, counts, gate } = setupImmediateApi()
+    store.dispatch(api.endpoints.provider.initiate())
+    store.dispatch(api.endpoints.post.initiate())
+    await delay(1)
+    store.dispatch(api.util.invalidateTags(['Post']))
+    // Starts after the invalidation and is still running when the others settle
+    store.dispatch(api.endpoints.laterProvider.initiate())
+    await delay(1)
+
+    gate.releaseOldest()
+    await waitFor(() => expect(counts.provider).toBe(2))
+    gate.releaseOldest()
+    await waitFor(() => expect(counts.post).toBe(2))
+    expect(counts.laterProvider).toBe(1)
+  })
+
+  test('a request keeps its invalidation after an older request and invalidation are done', async () => {
+    const { api, store, counts, gate } = setupImmediateApi()
+    store.dispatch(api.endpoints.provider.initiate())
+    await delay(1)
+    store.dispatch(api.util.invalidateTags(['Other']))
+    store.dispatch(api.endpoints.post.initiate())
+    await delay(1)
+    store.dispatch(api.util.invalidateTags([{ type: 'Post', id: 1 }]))
+
+    gate.releaseOldest()
+    await delay(5)
+    expect(counts.provider).toBe(1)
+    gate.releaseOldest()
+    await waitFor(() => expect(counts.post).toBe(2))
+  })
+
   test('a running refetch whose result starts providing the tag refetches', async () => {
     const { api, store, counts, gate } = setupImmediateApi()
     const subscription = store.dispatch(api.endpoints.laterProvider.initiate())
@@ -598,6 +708,7 @@ describe('immediate invalidation of running requests', () => {
       laterProvider: 1,
       pages: 0,
       post: 0,
+      manyTags: 0,
     })
   })
 
@@ -663,6 +774,36 @@ describe('invalidated entries', () => {
     expect(store.getState().api.queries['provider(undefined)']).toBeUndefined()
     expect(store.getState().api.provided.keys).toEqual({})
     expect(providerCount).toBe(1)
+  })
+
+  test('an invalidated entry from preloaded state is removed', async () => {
+    const api = createApi({
+      baseQuery: fakeBaseQuery(),
+      tagTypes: ['Post'],
+      endpoints: (build) => ({
+        provider: build.query<number, void>({
+          queryFn: () => ({ data: 1 }),
+          providesTags: ['Post'],
+        }),
+      }),
+    })
+    const createStore = (preloadedState?: {
+      api: ReturnType<typeof api.reducer>
+    }) =>
+      configureStore({
+        reducer: { api: api.reducer },
+        middleware: (gDM) => gDM().concat(api.middleware),
+        preloadedState,
+      })
+    const donor = createStore()
+    await donor.dispatch(
+      api.endpoints.provider.initiate(undefined, { subscribe: false }),
+    )
+
+    const store = createStore(donor.getState())
+    expect(store.getState().api.queries['provider(undefined)']?.data).toBe(1)
+    store.dispatch(api.util.invalidateTags(['Post']))
+    expect(store.getState().api.queries['provider(undefined)']).toBeUndefined()
   })
 
   test('refetches from invalidation are dispatched before queryFulfilled resolves', async () => {
