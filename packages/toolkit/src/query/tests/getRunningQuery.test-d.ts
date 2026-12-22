@@ -1,5 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit'
 import type {
+  InfiniteData,
   InfiniteQueryActionCreatorResult,
   MutationActionCreatorResult,
   QueryActionCreatorResult,
@@ -63,20 +64,22 @@ describe('type tests', () => {
 
     const running = store.dispatch(api.util.getRunningQueryThunk('getPost', 1))
     expectTypeOf(running).toEqualTypeOf<
-      | QueryActionCreatorResult<PostDefinition>
-      | InfiniteQueryActionCreatorResult<never>
-      | undefined
+      QueryActionCreatorResult<PostDefinition> | undefined
     >()
     if (running) {
       expectTypeOf((await running).data).toEqualTypeOf<string | undefined>()
+      expectTypeOf(await running.unwrap()).toEqualTypeOf<string>()
     }
 
     const pages = store.dispatch(api.util.getRunningQueryThunk('getPages', 'a'))
     expectTypeOf(pages).toEqualTypeOf<
-      | QueryActionCreatorResult<never>
-      | InfiniteQueryActionCreatorResult<PagesDefinition>
-      | undefined
+      InfiniteQueryActionCreatorResult<PagesDefinition> | undefined
     >()
+    if (pages) {
+      expectTypeOf(await pages.unwrap()).toEqualTypeOf<
+        InfiniteData<string, number>
+      >()
+    }
 
     // @ts-expect-error
     api.util.getRunningQueryThunk('getPost', '1')
