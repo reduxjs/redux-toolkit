@@ -562,6 +562,9 @@ test('uses brackets to access a body whose name starts with a digit', async () =
   });
   expect(api).toContain('body: queryArg["2FaRequest"]');
   expect(api).toContain('"2FaRequest"?: ComponentsSchemas2FaRequest;');
+  // name taken from the `title` of an inline schema
+  expect(api).toContain('body: queryArg["3DsRequest"]');
+  expect(api).toMatch(/"3DsRequest"\?: \{/);
 });
 
 test('descriptions containing `*/` do not close the generated comments early', async () => {
