@@ -1,19 +1,11 @@
+import { createCoreStateAdapter, removeIdsFromState } from './entity_core'
 import type {
   IdSelector,
   Comparer,
   EntityStateAdapter,
-  Update,
   EntityId,
-  DraftableEntityState,
 } from './models'
-import { createStateOperator } from './state_adapter'
-import { createUnsortedStateAdapter } from './unsorted_state_adapter'
-import {
-  selectIdValue,
-  ensureEntitiesArray,
-  splitAddedUpdatedEntities,
-  getCurrent,
-} from './utils'
+import { getCurrent, selectIdValue } from './utils'
 
 // Borrowed from Replay
 export function findInsertIndex<T>(
@@ -53,227 +45,56 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
   selectId: IdSelector<T, Id>,
   comparer: Comparer<T>,
 ): EntityStateAdapter<T, Id> {
-  type R = DraftableEntityState<T, Id>
-
-  const { removeOne, removeMany, removeAll } =
-    createUnsortedStateAdapter(selectId)
-
-  function addOneMutably(entity: T, state: R): void {
-    return addManyMutably([entity], state)
-  }
-
-  function addManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-    existingIds?: Id[],
-  ): void {
-    newEntities = ensureEntitiesArray(newEntities)
-
-    const existingKeys = new Set<Id>(
-      existingIds ?? getCurrent(state.ids as Id[]),
-    )
-    const addedKeys = new Set<Id>()
-    const models = newEntities.filter((model) => {
-      const modelId = selectIdValue(model, selectId)
-      const notAdded = !addedKeys.has(modelId)
-      if (notAdded) addedKeys.add(modelId)
-      return !existingKeys.has(modelId) && notAdded
-    })
-
-    if (models.length !== 0) {
-      mergeFunction(state, models)
-    }
-  }
-
-  function setOneMutably(entity: T, state: R): void {
-    return setManyMutably([entity], state)
-  }
-
-  function setManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    let deduplicatedEntities = {} as Record<Id, T>
-    newEntities = ensureEntitiesArray(newEntities)
-    if (newEntities.length !== 0) {
-      for (const item of newEntities) {
-        const entityId = selectId(item)
-        // For multiple items with the same ID, we should keep the last one.
-        deduplicatedEntities[entityId] = item
-        delete (state.entities as Record<Id, T>)[entityId]
+  return createCoreStateAdapter<T, Id>(
+    selectId,
+    (state, { added, updated, removed, renamed }) => {
+      // Renames always appear in `updated` as well
+      if (added.length === 0 && updated.length === 0) {
+        removeIdsFromState(state, removed)
+        return
       }
-      newEntities = ensureEntitiesArray(deduplicatedEntities)
-      mergeFunction(state, newEntities)
-    }
-  }
 
-  function setAllMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    newEntities = ensureEntitiesArray(newEntities)
-    state.entities = {} as Record<Id, T>
-    state.ids = []
+      const currentEntities = getCurrent(state.entities) as Record<Id, T>
+      const currentIds = getCurrent(state.ids as Id[])
 
-    setManyMutably(newEntities, state)
-  }
+      // Removed entities are already gone from `entities`, so the lookup
+      // below skips their IDs.
+      const ids: Iterable<Id> =
+        Object.keys(renamed).length > 0
+          ? new Set(currentIds.map((id) => renamed[id] ?? id))
+          : currentIds
 
-  function updateOneMutably(update: Update<T, Id>, state: R): void {
-    return updateManyMutably([update], state)
-  }
-
-  function updateManyMutably(
-    updates: ReadonlyArray<Update<T, Id>>,
-    state: R,
-  ): void {
-    let appliedUpdates = false
-    let replacedIds = false
-
-    // Pre-merge all updates that target the same entity ID so that later
-    // changes always win for every field—including `id`.  Without this step,
-    // the first rename moves the entity to a new key; a subsequent update that
-    // still targets the original key finds nothing and is silently dropped,
-    // producing results inconsistent with the unsorted adapter.
-    const updatesPerEntity: { [id: string]: Update<T, Id> } = {}
-    for (const update of updates) {
-      // Only collect updates for entities that currently exist (same guard
-      // used by the unsorted adapter).
-      if (update.id in (state.entities as Record<Id, T>)) {
-        updatesPerEntity[update.id] = {
-          id: update.id,
-          changes: {
-            ...updatesPerEntity[update.id]?.changes,
-            ...update.changes,
-          },
+      let sortedEntities: T[] = []
+      for (const id of ids) {
+        const entity = currentEntities[id]
+        if (entity) {
+          sortedEntities.push(entity)
         }
       }
-    }
 
-    for (const update of Object.values(updatesPerEntity) as Update<T, Id>[]) {
-      const entity: T | undefined = (state.entities as Record<Id, T>)[update.id]
-      if (!entity) {
-        continue
+      if (sortedEntities.length === 0) {
+        sortedEntities = added.map((id) => currentEntities[id]).sort(comparer)
+      } else {
+        if (updated.length > 0) {
+          // The array is mostly sorted already, and a stable sort keeps
+          // entities that compare equal in their current order.
+          sortedEntities.sort(comparer)
+        }
+        for (const id of added) {
+          insert(sortedEntities, currentEntities[id], comparer)
+        }
       }
 
-      appliedUpdates = true
+      const newSortedIds = sortedEntities.map((entity) =>
+        selectIdValue(entity, selectId),
+      )
 
-      Object.assign(entity, update.changes)
-      const newId = selectId(entity)
-
-      if (update.id !== newId) {
-        // We do support the case where updates can change an item's ID.
-        // This makes things trickier - go ahead and swap the IDs in state now.
-        replacedIds = true
-        delete (state.entities as Record<Id, T>)[update.id]
-        const oldIndex = (state.ids as Id[]).indexOf(update.id)
-        state.ids[oldIndex] = newId
-        ;(state.entities as Record<Id, T>)[newId] = entity
+      if (
+        newSortedIds.length !== currentIds.length ||
+        newSortedIds.some((id, i) => id !== currentIds[i])
+      ) {
+        state.ids = newSortedIds
       }
-    }
-
-    if (appliedUpdates) {
-      mergeFunction(state, [], appliedUpdates, replacedIds)
-    }
-  }
-
-  function upsertOneMutably(entity: T, state: R): void {
-    return upsertManyMutably([entity], state)
-  }
-
-  function upsertManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    const [added, updated, existingIdsArray] = splitAddedUpdatedEntities<T, Id>(
-      newEntities,
-      selectId,
-      state,
-    )
-
-    if (added.length) {
-      addManyMutably(added, state, existingIdsArray)
-    }
-    if (updated.length) {
-      updateManyMutably(updated, state)
-    }
-  }
-
-  function areArraysEqual(a: readonly unknown[], b: readonly unknown[]) {
-    if (a.length !== b.length) {
-      return false
-    }
-
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] === b[i]) {
-        continue
-      }
-      return false
-    }
-    return true
-  }
-
-  function mergeFunction(
-    state: R,
-    addedItems: readonly T[],
-    appliedUpdates?: boolean,
-    replacedIds?: boolean,
-  ): void {
-    const currentEntities = getCurrent(state.entities)
-    const currentIds = getCurrent(state.ids as Id[])
-
-    const stateEntities = state.entities as Record<Id, T>
-
-    let ids: Iterable<Id> = currentIds
-    if (replacedIds) {
-      ids = new Set(currentIds)
-    }
-
-    let sortedEntities: T[] = []
-    for (const id of ids) {
-      const entity = currentEntities[id]
-      if (entity) {
-        sortedEntities.push(entity)
-      }
-    }
-    const wasPreviouslyEmpty = sortedEntities.length === 0
-
-    // Insert/overwrite all new/updated
-    for (const item of addedItems) {
-      stateEntities[selectId(item)] = item
-
-      if (!wasPreviouslyEmpty) {
-        // Binary search insertion generally requires fewer comparisons
-        insert(sortedEntities, item, comparer)
-      }
-    }
-
-    if (wasPreviouslyEmpty) {
-      // All we have is the incoming values, sort them
-      sortedEntities = addedItems.slice().sort(comparer)
-    } else if (appliedUpdates) {
-      // We should have a _mostly_-sorted array already
-      sortedEntities.sort(comparer)
-    }
-
-    const newSortedIds = sortedEntities.map(selectId)
-
-    if (!areArraysEqual(currentIds, newSortedIds)) {
-      state.ids = newSortedIds
-    }
-  }
-
-  return {
-    removeOne,
-    removeMany,
-    removeAll,
-    addOne: createStateOperator(addOneMutably),
-    updateOne: createStateOperator(updateOneMutably),
-    upsertOne: createStateOperator(upsertOneMutably),
-    setOne: createStateOperator(setOneMutably),
-    setMany: createStateOperator(setManyMutably),
-    setAll: createStateOperator(setAllMutably),
-    addMany: createStateOperator(addManyMutably),
-    updateMany: createStateOperator(updateManyMutably),
-    upsertMany: createStateOperator(upsertManyMutably),
-  }
+    },
+  )
 }

@@ -228,6 +228,7 @@
     "build-only": "pnpm clean && pnpm run-build",
     "test": "vitest --typecheck --run ",
     "bench": "vitest bench --run --config vitest.bench.config.mts --reporter=verbose",
+    "bench:types": "tsx bench/types/compare.mts",
     "test:watch": "vitest --watch",
     "type-tests": "pnpm exec tsc -p tsconfig.test.json --noEmit",
     "prepack": "pnpm build",
@@ -246,10 +247,10 @@
   "dependencies": {
     "@standard-schema/spec": "^1.0.0",
     "@standard-schema/utils": "^0.3.0",
-    "immer": "^11.2.14",
+    "immer": "^11.2.16",
     "redux": "^5.0.1",
     "redux-thunk": "^3.1.0",
-    "reselect": "^5.1.0"
+    "reselect": "^5.4.0"
   },
   "peerDependencies": {
     "@types/react": "*",
