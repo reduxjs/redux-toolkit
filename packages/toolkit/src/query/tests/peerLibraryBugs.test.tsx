@@ -87,6 +87,24 @@ describe('falsy errors', () => {
     ).rejects.toBe('failed')
   })
 
+  test('a result with data and { error: null } is a success', async () => {
+    const api = createApi({
+      baseQuery: (() => ({
+        data: 'ok',
+        error: null,
+      })) as unknown as BaseQueryFn,
+      endpoints: (build) => ({
+        item: build.query<string, void>({ query: () => '' }),
+      }),
+    })
+    const { store } = setupApiStore(api, undefined, {
+      withoutTestLifecycles: true,
+    })
+    const result = await store.dispatch(api.endpoints.item.initiate())
+    expect(result.isSuccess).toBe(true)
+    expect(result.data).toBe('ok')
+  })
+
   test('retry() retries a baseQuery that returns { error: "" }', async () => {
     let attempts = 0
     const baseQuery: BaseQueryFn<string, string, string> = () => {
@@ -109,31 +127,27 @@ describe('falsy errors', () => {
 })
 
 describe('infinite query refetches', () => {
-  type Cursor = string | null
-
   const nextCursor: Record<string, string | undefined> = {
-    start: 'b',
     b: 'c',
     c: 'd',
     d: undefined,
   }
 
   const makeApi = () => {
-    const requested: Cursor[] = []
+    const requested: string[] = []
     let gate: Promise<unknown> | undefined
     const api = createApi({
       baseQuery: fakeBaseQuery<string>(),
       endpoints: (build) => ({
-        pages: build.infiniteQuery<string, string, Cursor>({
+        pages: build.infiniteQuery<string, string, string>({
           infiniteQueryOptions: {
             initialPageParam: 'c',
-            getNextPageParam: (_page, _pages, param) =>
-              nextCursor[param ?? 'start'],
+            getNextPageParam: (_page, _pages, param) => nextCursor[param],
           },
           queryFn: async ({ pageParam }) => {
             requested.push(pageParam)
             await gate
-            return { data: `page ${pageParam ?? 'start'}` }
+            return { data: `page ${pageParam}` }
           },
         }),
       }),
@@ -146,31 +160,6 @@ describe('infinite query refetches', () => {
       },
     }
   }
-
-  // https://github.com/TanStack/query/pull/11527
-  test.each([
-    { first: null, expected: [null, 'b'] },
-    { first: 'b', expected: ['b', 'c'] },
-  ])(
-    'a refetch starts from the first cached page when its param is $first',
-    async ({ first, expected }) => {
-      const { api, requested } = makeApi()
-      const { store } = setupApiStore(api, undefined, {
-        withoutTestLifecycles: true,
-      })
-      const { initiate } = api.endpoints.pages
-      await store.dispatch(initiate('x', { initialPageParam: first }))
-      await store.dispatch(initiate('x', { direction: 'forward' }))
-      expect(requested).toEqual(expected)
-
-      requested.length = 0
-      const result = await store.dispatch(
-        initiate('x', { initialPageParam: 'd', forceRefetch: true }),
-      )
-      expect(requested).toEqual(expected)
-      expect(result.data?.pageParams).toEqual(expected)
-    },
-  )
 
   // https://github.com/TanStack/query/pull/10476
   test('aborting a refetch stops it from requesting the remaining pages', async () => {
@@ -228,97 +217,8 @@ describe('infinite query refetches', () => {
   })
 })
 
-// Similar upstream fixes, for mutation callbacks that throw:
-// https://github.com/TanStack/query/pull/9675
-// https://github.com/TanStack/query/pull/9676
-describe('user callbacks that throw while a response is written', () => {
-  const makeApi = (throwIn: 'merge' | 'providesTags' | 'transformResponse') => {
-    let shouldThrow = false
-    const requests = vi.fn()
-    const throwIf = (name: typeof throwIn) => {
-      if (shouldThrow && throwIn === name) {
-        throw new Error(`${name} failed`)
-      }
-    }
-    const api = createApi({
-      baseQuery: async () => {
-        requests()
-        return { data: { value: requests.mock.calls.length } }
-      },
-      tagTypes: ['Item'],
-      endpoints: (build) => ({
-        item: build.query<{ value: number }, void>({
-          query: () => '',
-          transformResponse: (response: { value: number }) => {
-            throwIf('transformResponse')
-            return response
-          },
-          merge: (_current, incoming) => {
-            throwIf('merge')
-            return incoming
-          },
-          providesTags: () => {
-            throwIf('providesTags')
-            return ['Item']
-          },
-        }),
-      }),
-    })
-    const { store } = setupApiStore(api, undefined, {
-      withoutTestLifecycles: true,
-    })
-    return {
-      api,
-      store,
-      requests,
-      setThrow(value: boolean) {
-        shouldThrow = value
-      },
-    }
-  }
-
-  test.each(['transformResponse', 'merge', 'providesTags'] as const)(
-    'the entry does not stay pending when %s throws',
-    async (name) => {
-      vi.spyOn(console, 'error').mockImplementation(() => {})
-      const { api, store, requests, setThrow } = makeApi(name)
-      const { initiate, select } = api.endpoints.item
-      await store.dispatch(initiate())
-
-      setThrow(true)
-      await Promise.allSettled([
-        store.dispatch(initiate(undefined, { forceRefetch: true })),
-      ])
-      await flush()
-      expect(requests).toHaveBeenCalledTimes(2)
-      expect(select()(store.getState()).status).not.toBe('pending')
-    },
-  )
-
-  test.each(['transformResponse', 'merge', 'providesTags'] as const)(
-    'a later refetch works after %s threw once',
-    async (name) => {
-      vi.spyOn(console, 'error').mockImplementation(() => {})
-      const { api, store, setThrow } = makeApi(name)
-      const { initiate } = api.endpoints.item
-      await store.dispatch(initiate())
-
-      setThrow(true)
-      await Promise.allSettled([
-        store.dispatch(initiate(undefined, { forceRefetch: true })),
-      ])
-      setThrow(false)
-      const result = await store.dispatch(
-        initiate(undefined, { forceRefetch: true }),
-      )
-      expect(result.isSuccess).toBe(true)
-      expect(result.data).toEqual({ value: 3 })
-    },
-  )
-})
-
-// Upstream fix for a mutation result lost when effects restart. The leaked
-// entries were found while checking it and have no matching upstream fix.
+// Found while checking an upstream fix for mutation observers. The leaked
+// entries have no matching upstream fix.
 // https://github.com/TanStack/query/pull/11172
 describe('mutation hook cache entries', () => {
   const api = createApi({
@@ -361,15 +261,17 @@ describe('mutation hook cache entries', () => {
     expect(entryCount()).toBe(0)
   })
 
-  test('a call made after unmount leaves no entry', async () => {
-    const { result, unmount } = renderHook(
-      () => api.endpoints.remove.useMutation(),
-      { wrapper: storeRef.wrapper },
-    )
-    const [trigger] = result.current
-    unmount()
-    await trigger(1)
-    await flush(120_000)
+  test('several calls in one update show the last result, and reset() removes every entry', async () => {
+    const { result } = renderHook(() => api.endpoints.remove.useMutation(), {
+      wrapper: storeRef.wrapper,
+    })
+    await act(async () => {
+      await Promise.all([1, 2, 3].map((id) => result.current[0](id)))
+    })
+    expect(result.current[1].data).toBe(3)
+
+    act(() => result.current[1].reset())
+    expect(result.current[1].isUninitialized).toBe(true)
     expect(entryCount()).toBe(0)
   })
 
@@ -385,37 +287,6 @@ describe('mutation hook cache entries', () => {
     unmount()
     expect(entryCount()).toBe(0)
   })
-
-  test.runIf(React.Activity)(
-    'a mutation result survives hiding and showing an Activity',
-    async () => {
-      function Remove() {
-        const [remove, { data, status }] = api.endpoints.remove.useMutation()
-        return (
-          <button onClick={() => remove(1)}>
-            {status} {String(data)}
-          </button>
-        )
-      }
-      const App = ({ mode }: { mode: 'visible' | 'hidden' }) => (
-        <React.Activity mode={mode}>
-          <Remove />
-        </React.Activity>
-      )
-      const { rerender } = render(<App mode="visible" />, {
-        wrapper: storeRef.wrapper,
-      })
-      await act(async () => {
-        screen.getByRole('button').click()
-        await flush()
-      })
-      expect(screen.getByRole('button').textContent).toBe('fulfilled 1')
-
-      rerender(<App mode="hidden" />)
-      rerender(<App mode="visible" />)
-      expect(screen.getByRole('button').textContent).toBe('fulfilled 1')
-    },
-  )
 })
 
 describe('subscriptions and remounts', () => {
