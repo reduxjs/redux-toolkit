@@ -226,10 +226,10 @@ export function fetchBaseQuery({
   prepareHeaders = (x) => x,
   fetchFn = defaultFetchFn,
   paramsSerializer,
+  jsonContentType = 'application/json',
   isJsonContentType = (headers) =>
     defaultIsJsonContentType(headers) ||
     headers.get('content-type') === jsonContentType,
-  jsonContentType = 'application/json',
   jsonReplacer,
   timeout: defaultTimeout,
   responseHandler: globalResponseHandler,
