@@ -353,6 +353,24 @@ describe('removal timer behavior', () => {
     expect(store.getState().api.queries[key]).toBeUndefined()
   })
 
+  // https://github.com/vercel/swr/pull/4252
+  test('unsubscribing twice does not remove another subscriber', async () => {
+    const { store, api } = storeForApi(makeApi())
+
+    const first = store.dispatch(api.endpoints.getThing.initiate('a'))
+    const second = store.dispatch(api.endpoints.getThing.initiate('a'))
+    await Promise.all([first, second])
+
+    first.unsubscribe()
+    first.unsubscribe()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(store.getState().api.queries[key]?.data).toBe('data-a')
+
+    second.unsubscribe()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(store.getState().api.queries[key]).toBeUndefined()
+  })
+
   test('a new subscriber clears the pending removal timer', async () => {
     const { store, api } = storeForApi(makeApi())
 
