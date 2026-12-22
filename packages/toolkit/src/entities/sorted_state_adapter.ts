@@ -41,6 +41,26 @@ export function insert<T>(
   return sortedItems
 }
 
+// Existing items come first on ties, matching `insert()`.
+function mergeSorted<T>(
+  existing: T[],
+  incoming: T[],
+  comparer: Comparer<T>,
+): T[] {
+  const merged: T[] = []
+  let index = 0
+  for (const item of incoming) {
+    while (index < existing.length && comparer(item, existing[index]) >= 0) {
+      merged.push(existing[index++])
+    }
+    merged.push(item)
+  }
+  while (index < existing.length) {
+    merged.push(existing[index++])
+  }
+  return merged
+}
+
 export function createSortedStateAdapter<T, Id extends EntityId>(
   selectId: IdSelector<T, Id>,
   comparer: Comparer<T>,
@@ -54,8 +74,26 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
         return
       }
 
-      const currentEntities = getCurrent(state.entities) as Record<Id, T>
       const currentIds = getCurrent(state.ids as Id[])
+      if (
+        added.length === 1 &&
+        updated.length === 0 &&
+        removed.length === 0 &&
+        Object.keys(renamed).length === 0
+      ) {
+        // Only the entities visited by binary search need a current snapshot.
+        const id = added[0]
+        const entities = state.entities as Record<Id, T>
+        const item = getCurrent(entities[id])
+        const index = findInsertIndex(currentIds, id, (_, existingId) =>
+          comparer(item, getCurrent(entities[existingId])),
+        )
+        const ids = [...currentIds]
+        ids.splice(index, 0, id)
+        state.ids = ids
+        return
+      }
+      const currentEntities = getCurrent(state.entities) as Record<Id, T>
 
       // Removed entities are already gone from `entities`, so the lookup
       // below skips their IDs.
@@ -72,14 +110,18 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
         }
       }
 
-      if (sortedEntities.length === 0) {
-        sortedEntities = added.map((id) => currentEntities[id]).sort(comparer)
+      if (updated.length > 0) {
+        // The array is mostly sorted already, and a stable sort keeps
+        // entities that compare equal in their current order.
+        sortedEntities.sort(comparer)
+      }
+      if (added.length > 16) {
+        sortedEntities = mergeSorted(
+          sortedEntities,
+          added.map((id) => currentEntities[id]).sort(comparer),
+          comparer,
+        )
       } else {
-        if (updated.length > 0) {
-          // The array is mostly sorted already, and a stable sort keeps
-          // entities that compare equal in their current order.
-          sortedEntities.sort(comparer)
-        }
         for (const id of added) {
           insert(sortedEntities, currentEntities[id], comparer)
         }

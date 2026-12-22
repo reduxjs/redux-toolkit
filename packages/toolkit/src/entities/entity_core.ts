@@ -12,6 +12,7 @@ import {
   createStateOperator,
 } from './state_adapter'
 import {
+  createIdLookup,
   ensureEntitiesArray,
   getCurrent,
   isRemoveManyFilter,
@@ -42,20 +43,12 @@ export function createEntityCore<T, Id extends EntityId>(
 ) {
   type R = DraftableEntityState<T, Id>
 
-  function addOne(
-    entity: T,
-    state: R,
-    changes: EntityChangeRecord<Id> = createEmptyChangeRecord(),
-  ): EntityChangeRecord<Id> {
-    const key = selectIdValue(entity, selectId)
-
-    if (key in state.entities) {
-      return changes
-    }
-
-    ;(state.entities as Record<Id, T>)[key] = entity
-    changes.added.push(key)
-    return changes
+  // `1` and `'1'` share a key in `entities`, so the ID in `state.ids` for an
+  // entity can differ from the one used to look it up.
+  function getStoredId(id: Id, entities: Record<Id, T>): Id {
+    const entity = entities[id]
+    const storedId = entity ? selectId(entity) : id
+    return String(storedId) === String(id) ? storedId : id
   }
 
   function addMany(
@@ -63,8 +56,13 @@ export function createEntityCore<T, Id extends EntityId>(
     state: R,
     changes: EntityChangeRecord<Id> = createEmptyChangeRecord(),
   ): EntityChangeRecord<Id> {
+    const entities = state.entities as Record<Id, T>
     for (const entity of ensureEntitiesArray(newEntities)) {
-      addOne(entity, state, changes)
+      const key = selectIdValue(entity, selectId)
+      if (!(key in entities)) {
+        entities[key] = entity
+        changes.added.push(key)
+      }
     }
     return changes
   }
@@ -72,42 +70,54 @@ export function createEntityCore<T, Id extends EntityId>(
   function setMany(
     newEntities: readonly T[] | Record<Id, T>,
     state: R,
-    changes: EntityChangeRecord<Id> = createEmptyChangeRecord(),
   ): EntityChangeRecord<Id> {
-    const entities = ensureEntitiesArray(newEntities)
-    if (entities.length === 0) {
-      return changes
-    }
+    const changes = createEmptyChangeRecord<Id>()
+    const entities = state.entities as Record<Id, T>
+    const newItems = ensureEntitiesArray(newEntities)
+    let hasId: ((id: Id) => boolean) | undefined
+    let added = new Set<Id>()
+    const updated = new Set<Id>()
 
-    const seenAdded = new Set<Id>(changes.added)
-    const seenUpdated = new Set<Id>(changes.updated)
-
-    for (const entity of entities) {
-      const key = selectIdValue(entity, selectId)
-      const existedBefore = key in state.entities && !seenAdded.has(key)
-      ;(state.entities as Record<Id, T>)[key] = entity
-
-      if (existedBefore) {
-        if (!seenUpdated.has(key)) {
-          seenUpdated.add(key)
-          changes.updated.push(key)
+    for (const entity of newItems) {
+      const id = selectIdValue(entity, selectId)
+      if (id in entities) {
+        hasId ??= createIdLookup(state, newItems.length)
+        const storedId =
+          hasId(id) && !(id in changes.renamed) ? id : getStoredId(id, entities)
+        const isAdded = added.has(storedId)
+        if (storedId !== id) {
+          if (isAdded) {
+            added = new Set(
+              Array.from(added, (key) => (key === storedId ? id : key)),
+            )
+          } else {
+            changes.renamed[storedId] = id
+            updated.delete(storedId)
+          }
         }
-      } else if (!seenAdded.has(key)) {
-        seenAdded.add(key)
-        changes.added.push(key)
+        if (!isAdded) {
+          updated.add(id)
+        }
+      } else {
+        added.add(id)
       }
+      entities[id] = entity
     }
 
+    changes.added = Array.from(added)
+    changes.updated = Array.from(updated)
     return changes
   }
 
-  // Reported as removing every old entity and adding every new one, so an ID
-  // that is kept appears in both `removed` and `added`.
+  // The previous entities aren't reported in `removed`. Reading `state.ids` here
+  // would create a draft of it, and Immer would then search every new entity
+  // for nested drafts.
   function setAll(
     newEntities: readonly T[] | Record<Id, T>,
     state: R,
   ): EntityChangeRecord<Id> {
-    return setMany(newEntities, state, removeAll(state))
+    Object.assign(state, { ids: [], entities: {} })
+    return setMany(newEntities, state)
   }
 
   function selectMatchingIds(where: Partial<T>, state: R): Id[] {
@@ -142,28 +152,17 @@ export function createEntityCore<T, Id extends EntityId>(
     return changes
   }
 
-  function removeAll(state: R): EntityChangeRecord<Id> {
-    const changes = createEmptyChangeRecord<Id>()
-    changes.removed = getCurrent(state.ids as Id[]).slice()
-
-    Object.assign(state, {
-      ids: [],
-      entities: {},
-    })
-
-    return changes
-  }
-
   function updateMany(
     updates: ReadonlyArray<Update<T, Id>>,
     state: R,
     changes: EntityChangeRecord<Id> = createEmptyChangeRecord(),
   ): EntityChangeRecord<Id> {
+    const entities = state.entities as Record<Id, T>
     const updatesPerEntity: { [id: string]: Update<T, Id> } = {}
 
     for (const update of updates) {
       // Only apply updates to entities that currently exist
-      if (update.id in state.entities) {
+      if (update.id in entities) {
         // If there are multiple updates to one entity, merge them together
         updatesPerEntity[update.id] = {
           id: update.id,
@@ -177,33 +176,27 @@ export function createEntityCore<T, Id extends EntityId>(
       }
     }
 
-    const mergedUpdates = Object.values(updatesPerEntity)
-    if (mergedUpdates.length === 0) {
-      return changes
-    }
-
     const seenAdded = new Set<Id>(changes.added)
     const seenUpdated = new Set<Id>(changes.updated)
     const preparedUpdates: Array<{ newKey: Id; updated: T }> = []
 
-    for (const update of mergedUpdates) {
-      const original: T | undefined = (state.entities as Record<Id, T>)[
-        update.id
-      ]
+    for (const update of Object.values(updatesPerEntity)) {
+      const original: T | undefined = entities[update.id]
       if (original === undefined) {
         continue
       }
 
       const updated: T = Object.assign({}, original, update.changes)
       const newKey = selectIdValue(updated, selectId)
+      const oldKey = getStoredId(update.id, entities)
 
-      if (newKey !== update.id) {
-        delete (state.entities as Record<Id, T>)[update.id]
+      if (newKey !== oldKey) {
+        delete entities[oldKey]
 
-        if (seenAdded.has(update.id)) {
+        if (seenAdded.has(oldKey)) {
           // Added earlier in this call, so report the addition at its new key.
-          seenAdded.delete(update.id)
-          const addedIndex = changes.added.indexOf(update.id)
+          seenAdded.delete(oldKey)
+          const addedIndex = changes.added.indexOf(oldKey)
           if (seenAdded.has(newKey)) {
             changes.added.splice(addedIndex, 1)
           } else {
@@ -211,7 +204,7 @@ export function createEntityCore<T, Id extends EntityId>(
             seenAdded.add(newKey)
           }
         } else {
-          changes.renamed[update.id] = newKey
+          changes.renamed[oldKey] = newKey
           if (seenAdded.has(newKey)) {
             // The existing entity replaces one added earlier in this call.
             seenAdded.delete(newKey)
@@ -224,7 +217,7 @@ export function createEntityCore<T, Id extends EntityId>(
     }
 
     for (const { newKey, updated } of preparedUpdates) {
-      ;(state.entities as Record<Id, T>)[newKey] = updated
+      entities[newKey] = updated
 
       if (!seenAdded.has(newKey) && !seenUpdated.has(newKey)) {
         seenUpdated.add(newKey)
@@ -246,14 +239,8 @@ export function createEntityCore<T, Id extends EntityId>(
       state,
     )
 
-    if (added.length > 0) {
-      addMany(added, state, changes)
-    }
-    if (updated.length > 0) {
-      updateMany(updated, state, changes)
-    }
-
-    return changes
+    addMany(added, state, changes)
+    return updateMany(updated, state, changes)
   }
 
   const one =
@@ -262,14 +249,13 @@ export function createEntityCore<T, Id extends EntityId>(
       many([arg], state)
 
   return {
-    addOne,
+    addOne: one(addMany),
     addMany,
     setOne: one(setMany),
     setMany,
     setAll,
     removeOne: one<Id>(removeMany),
     removeMany,
-    removeAll,
     updateOne: one(updateMany),
     updateMany,
     upsertOne: one(upsertMany),
@@ -315,12 +301,12 @@ export function createCoreStateAdapter<T, Id extends EntityId>(
   }
 
   const adapter = {
-    removeAll: createSingleArgumentStateOperator<T, Id>(core.removeAll),
+    removeAll: createSingleArgumentStateOperator<T, Id>((state) => {
+      core.setAll([], state)
+    }),
   } as Record<string, unknown>
   for (const [name, operation] of Object.entries(core)) {
-    if (name !== 'removeAll') {
-      adapter[name] = operator(operation as Parameters<typeof operator>[0])
-    }
+    adapter[name] = operator(operation as Parameters<typeof operator>[0])
   }
   return adapter as unknown as EntityStateAdapter<T, Id>
 }

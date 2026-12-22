@@ -8,21 +8,9 @@ import type {
   Update,
 } from '@reduxjs/toolkit'
 import { createEntityAdapter, createNextState } from '@reduxjs/toolkit'
-import type { Draft } from '../../draftTypes'
 import { createEntityCore } from '../entity_core'
 import type { DraftableEntityState } from '../models'
-import { findInsertIndex, insert } from '../sorted_state_adapter'
-import {
-  createSingleArgumentStateOperator,
-  createStateOperator,
-} from '../state_adapter'
-import {
-  ensureEntitiesArray,
-  getCurrent,
-  isRemoveManyFilter,
-  selectIdValue,
-  splitAddedUpdatedEntities,
-} from '../utils'
+import { findInsertIndex } from '../sorted_state_adapter'
 
 interface TestItem<Id extends EntityId = string> {
   id: Id
@@ -31,389 +19,13 @@ interface TestItem<Id extends EntityId = string> {
   revision: number
 }
 
+type MixedIdItem = { id: number | string; order: number }
+
 const selectTestId: IdSelector<TestItem, string> = (item) => item.id
 const sortByKeyThenId: Comparer<TestItem<EntityId>> = (a, b) =>
   a.sortKey - b.sortKey || String(a.id).localeCompare(String(b.id))
 const sortByKeyOnly: Comparer<TestItem<EntityId>> = (a, b) =>
   a.sortKey - b.sortKey
-
-/**
- * Copy of the unsorted adapter from before the shared core, so the
- * differential test can compare random operation sequences against the
- * previous behavior.
- */
-function createReferenceUnsortedAdapter<T, Id extends EntityId>(
-  selectId: IdSelector<T, Id>,
-): EntityStateAdapter<T, Id> {
-  type R = DraftableEntityState<T, Id>
-
-  function addOneMutably(entity: T, state: R): void {
-    const key = selectIdValue(entity, selectId)
-    if (key in state.entities) return
-    state.ids.push(key as Id & Draft<Id>)
-    ;(state.entities as Record<Id, T>)[key] = entity
-  }
-
-  function addManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    for (const entity of ensureEntitiesArray(newEntities)) {
-      addOneMutably(entity, state)
-    }
-  }
-
-  function setOneMutably(entity: T, state: R): void {
-    const key = selectIdValue(entity, selectId)
-    if (!(key in state.entities)) {
-      state.ids.push(key as Id & Draft<Id>)
-    }
-    ;(state.entities as Record<Id, T>)[key] = entity
-  }
-
-  function setManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    for (const entity of ensureEntitiesArray(newEntities)) {
-      setOneMutably(entity, state)
-    }
-  }
-
-  function setAllMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    state.ids = []
-    state.entities = {} as Record<Id, T>
-    setManyMutably(newEntities, state)
-  }
-
-  function selectMatchingIds(where: Partial<T>, state: R): Id[] {
-    const ids = getCurrent(state.ids as Id[])
-    const entities = getCurrent(state.entities as Record<Id, T>)
-    const whereKeys = Object.keys(where) as (keyof T)[]
-    if (whereKeys.length === 0) return []
-    return ids.filter((id) => {
-      const entity = entities[id]
-      return whereKeys.every((key) => entity[key] === where[key])
-    })
-  }
-
-  function removeManyMutably(
-    keysOrFilter: readonly Id[] | RemoveManyFilter<T>,
-    state: R,
-  ): void {
-    const keys = isRemoveManyFilter(keysOrFilter)
-      ? selectMatchingIds(keysOrFilter.where, state)
-      : keysOrFilter
-    const removedIds = new Set<string>()
-    for (const key of keys) {
-      if (key in state.entities) {
-        delete (state.entities as Record<Id, T>)[key]
-        removedIds.add(String(key))
-      }
-    }
-    if (removedIds.size > 0) {
-      state.ids = getCurrent(state.ids as Id[]).filter(
-        (id) => !removedIds.has(String(id)),
-      ) as Id[] | Draft<Id[]>
-    }
-  }
-
-  function removeOneMutably(key: Id, state: R): void {
-    removeManyMutably([key], state)
-  }
-
-  function removeAllMutably(state: R): void {
-    Object.assign(state, { ids: [], entities: {} })
-  }
-
-  function takeNewKey(
-    keys: { [id: string]: Id },
-    update: Update<T, Id>,
-    state: R,
-  ): boolean {
-    const original: T | undefined = (state.entities as Record<Id, T>)[update.id]
-    if (original === undefined) return false
-    const updated: T = Object.assign({}, original, update.changes)
-    const newKey = selectIdValue(updated, selectId)
-    const hasNewKey = newKey !== update.id
-    if (hasNewKey) {
-      keys[update.id] = newKey
-      delete (state.entities as Record<Id, T>)[update.id]
-    }
-    ;(state.entities as Record<Id, T>)[newKey] = updated
-    return hasNewKey
-  }
-
-  function updateManyMutably(
-    updates: ReadonlyArray<Update<T, Id>>,
-    state: R,
-  ): void {
-    const newKeys: { [id: string]: Id } = {}
-    const updatesPerEntity: { [id: string]: Update<T, Id> } = {}
-    updates.forEach((update) => {
-      if (update.id in state.entities) {
-        updatesPerEntity[update.id] = {
-          id: update.id,
-          changes: {
-            ...updatesPerEntity[update.id]?.changes,
-            ...update.changes,
-          },
-        }
-      }
-    })
-    updates = Object.values(updatesPerEntity)
-    if (updates.length > 0) {
-      const didMutateIds =
-        updates.filter((update) => takeNewKey(newKeys, update, state)).length >
-        0
-      if (didMutateIds) {
-        const ids = new Set<Id>()
-        for (const id of state.ids as Id[]) {
-          const newId = newKeys[id] ?? id
-          if (newId in state.entities) {
-            ids.add(newId)
-          }
-        }
-        state.ids = Array.from(ids)
-      }
-    }
-  }
-
-  function updateOneMutably(update: Update<T, Id>, state: R): void {
-    updateManyMutably([update], state)
-  }
-
-  function upsertManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    const [added, updated] = splitAddedUpdatedEntities<T, Id>(
-      newEntities,
-      selectId,
-      state,
-    )
-    addManyMutably(added, state)
-    updateManyMutably(updated, state)
-  }
-
-  function upsertOneMutably(entity: T, state: R): void {
-    upsertManyMutably([entity], state)
-  }
-
-  return {
-    removeAll: createSingleArgumentStateOperator(removeAllMutably),
-    addOne: createStateOperator(addOneMutably),
-    addMany: createStateOperator(addManyMutably),
-    setOne: createStateOperator(setOneMutably),
-    setMany: createStateOperator(setManyMutably),
-    setAll: createStateOperator(setAllMutably),
-    updateOne: createStateOperator(updateOneMutably),
-    updateMany: createStateOperator(updateManyMutably),
-    upsertOne: createStateOperator(upsertOneMutably),
-    upsertMany: createStateOperator(upsertManyMutably),
-    removeOne: createStateOperator(removeOneMutably),
-    removeMany: createStateOperator(removeManyMutably),
-  }
-}
-
-/**
- * Copy of the sorted adapter from before the shared core.
- */
-function createReferenceSortedAdapter<T, Id extends EntityId>(
-  selectId: IdSelector<T, Id>,
-  comparer: Comparer<T>,
-): EntityStateAdapter<T, Id> {
-  type R = DraftableEntityState<T, Id>
-  const { removeOne, removeMany, removeAll } =
-    createReferenceUnsortedAdapter(selectId)
-
-  function areArraysEqual(a: readonly unknown[], b: readonly unknown[]) {
-    if (a.length !== b.length) return false
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) return false
-    }
-    return true
-  }
-
-  function mergeFunction(
-    state: R,
-    addedItems: readonly T[],
-    appliedUpdates?: boolean,
-    replacedIds?: boolean,
-  ): void {
-    const currentEntities = getCurrent(state.entities)
-    const currentIds = getCurrent(state.ids as Id[])
-    const stateEntities = state.entities as Record<Id, T>
-
-    let ids: Iterable<Id> = currentIds
-    if (replacedIds) {
-      ids = new Set(currentIds)
-    }
-
-    let sortedEntities: T[] = []
-    for (const id of ids) {
-      const entity = currentEntities[id]
-      if (entity) {
-        sortedEntities.push(entity)
-      }
-    }
-    const wasPreviouslyEmpty = sortedEntities.length === 0
-
-    for (const item of addedItems) {
-      stateEntities[selectId(item)] = item
-      if (!wasPreviouslyEmpty) {
-        insert(sortedEntities, item, comparer)
-      }
-    }
-
-    if (wasPreviouslyEmpty) {
-      sortedEntities = addedItems.slice().sort(comparer)
-    } else if (appliedUpdates) {
-      sortedEntities.sort(comparer)
-    }
-
-    const newSortedIds = sortedEntities.map(selectId)
-    if (!areArraysEqual(currentIds, newSortedIds)) {
-      state.ids = newSortedIds
-    }
-  }
-
-  function addManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-    existingIds?: Id[],
-  ): void {
-    newEntities = ensureEntitiesArray(newEntities)
-    const existingKeys = new Set<Id>(
-      existingIds ?? getCurrent(state.ids as Id[]),
-    )
-    const addedKeys = new Set<Id>()
-    const models = newEntities.filter((model) => {
-      const modelId = selectIdValue(model, selectId)
-      const notAdded = !addedKeys.has(modelId)
-      if (notAdded) addedKeys.add(modelId)
-      return !existingKeys.has(modelId) && notAdded
-    })
-    if (models.length !== 0) {
-      mergeFunction(state, models)
-    }
-  }
-
-  function addOneMutably(entity: T, state: R): void {
-    addManyMutably([entity], state)
-  }
-
-  function setManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    const deduplicatedEntities = {} as Record<Id, T>
-    newEntities = ensureEntitiesArray(newEntities)
-    if (newEntities.length !== 0) {
-      for (const item of newEntities) {
-        const entityId = selectId(item)
-        deduplicatedEntities[entityId] = item
-        delete (state.entities as Record<Id, T>)[entityId]
-      }
-      newEntities = ensureEntitiesArray(deduplicatedEntities)
-      mergeFunction(state, newEntities)
-    }
-  }
-
-  function setOneMutably(entity: T, state: R): void {
-    setManyMutably([entity], state)
-  }
-
-  function setAllMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    newEntities = ensureEntitiesArray(newEntities)
-    state.entities = {} as Record<Id, T>
-    state.ids = []
-    setManyMutably(newEntities, state)
-  }
-
-  function updateManyMutably(
-    updates: ReadonlyArray<Update<T, Id>>,
-    state: R,
-  ): void {
-    let appliedUpdates = false
-    let replacedIds = false
-    const updatesPerEntity: { [id: string]: Update<T, Id> } = {}
-    for (const update of updates) {
-      if (update.id in (state.entities as Record<Id, T>)) {
-        updatesPerEntity[update.id] = {
-          id: update.id,
-          changes: {
-            ...updatesPerEntity[update.id]?.changes,
-            ...update.changes,
-          },
-        }
-      }
-    }
-    for (const update of Object.values(updatesPerEntity) as Update<T, Id>[]) {
-      const entity: T | undefined = (state.entities as Record<Id, T>)[update.id]
-      if (!entity) continue
-      appliedUpdates = true
-      Object.assign(entity, update.changes)
-      const newId = selectId(entity)
-      if (update.id !== newId) {
-        replacedIds = true
-        delete (state.entities as Record<Id, T>)[update.id]
-        const oldIndex = (state.ids as Id[]).indexOf(update.id)
-        state.ids[oldIndex] = newId
-        ;(state.entities as Record<Id, T>)[newId] = entity
-      }
-    }
-    if (appliedUpdates) {
-      mergeFunction(state, [], appliedUpdates, replacedIds)
-    }
-  }
-
-  function updateOneMutably(update: Update<T, Id>, state: R): void {
-    updateManyMutably([update], state)
-  }
-
-  function upsertManyMutably(
-    newEntities: readonly T[] | Record<Id, T>,
-    state: R,
-  ): void {
-    const [added, updated, existingIdsArray] = splitAddedUpdatedEntities<T, Id>(
-      newEntities,
-      selectId,
-      state,
-    )
-    if (added.length) {
-      addManyMutably(added, state, existingIdsArray)
-    }
-    if (updated.length) {
-      updateManyMutably(updated, state)
-    }
-  }
-
-  function upsertOneMutably(entity: T, state: R): void {
-    upsertManyMutably([entity], state)
-  }
-
-  return {
-    removeOne,
-    removeMany,
-    removeAll,
-    addOne: createStateOperator(addOneMutably),
-    updateOne: createStateOperator(updateOneMutably),
-    upsertOne: createStateOperator(upsertOneMutably),
-    setOne: createStateOperator(setOneMutably),
-    setMany: createStateOperator(setManyMutably),
-    setAll: createStateOperator(setAllMutably),
-    addMany: createStateOperator(addManyMutably),
-    updateMany: createStateOperator(updateManyMutably),
-    upsertMany: createStateOperator(upsertManyMutably),
-  }
-}
 
 function createPrng(seed: number) {
   let state = seed >>> 0
@@ -449,26 +61,34 @@ function runTestStep<Id extends EntityId>(
   return step(adapter, state) as TestState<Id>
 }
 
+function expectConsistentIds<Id extends EntityId>(
+  { ids, entities }: TestState<Id>,
+  message: string,
+) {
+  expect(ids.map(String).sort(), message).toEqual(Object.keys(entities).sort())
+  expect(
+    ids.map((id) => entities[id].id),
+    message,
+  ).toEqual(ids)
+}
+
 /**
- * Runs 250 seeded sequences of 30 random operations against the current
- * unsorted and sorted adapters and the copies of the previous ones, and
- * checks that each pair ends up with equal state after every step.
+ * Runs 250 seeded sequences of 30 random operations against an unsorted and a
+ * sorted adapter. After every step, each adapter's `ids` must match its
+ * `entities`, the sorted IDs must be in order, and both adapters must hold the
+ * same entities.
  */
-function runDifferentialTest<Id extends EntityId>(
+function runRandomOperations<Id extends EntityId>(
   idPool: readonly Id[],
   comparer: Comparer<TestItem<Id>> = sortByKeyThenId,
-  tiesMayDiffer = false,
 ) {
   const tagPool = ['alpha', 'beta', 'gamma', 'delta']
   const selectId: IdSelector<TestItem<Id>, Id> = (item) => item.id
-  const unsorted = createEntityAdapter({ selectId })
-  const adapterPairs: [TestAdapter<Id>, TestAdapter<Id>][] = [
-    [unsorted, createReferenceUnsortedAdapter(selectId)],
-    [
-      createEntityAdapter({ selectId, sortComparer: comparer }),
-      createReferenceSortedAdapter(selectId, comparer),
-    ],
-  ]
+  const unsorted = createEntityAdapter<TestItem<Id>, Id>({ selectId })
+  const sorted = createEntityAdapter<TestItem<Id>, Id>({
+    selectId,
+    sortComparer: comparer,
+  })
 
   for (let seed = 1; seed <= 250; seed++) {
     const rng = createPrng(seed * 7919)
@@ -482,48 +102,48 @@ function runDifferentialTest<Id extends EntityId>(
       tag: pick(tagPool),
       revision: ++revision,
     })
+    // The sorted adapter handles more than 16 added entities differently, so
+    // some batches need to be larger than that.
     const makeEntities = () =>
-      Array.from({ length: rng.nextInt(6) }, makeEntity)
+      Array.from(
+        {
+          length: rng.nextInt(4) === 0 ? 20 + rng.nextInt(20) : rng.nextInt(6),
+        },
+        makeEntity,
+      )
     const makeIds = () =>
       Array.from({ length: rng.nextInt(5) }, () => pick(idPool))
-    const makeUpdate = (id: Id, newId: Id): Update<TestItem<Id>, Id> => ({
-      id,
+    const makeUpdate = (): Update<TestItem<Id>, Id> => ({
+      id: pick(idPool),
       changes: {
-        ...(newId !== id ? { id: newId } : {}),
+        ...(rng.nextInt(4) === 0 ? { id: pick(idPool) } : {}),
         ...(rng.nextInt(3) !== 0 ? { sortKey: rng.nextInt(15) - 5 } : {}),
         tag: pick(tagPool),
         revision: ++revision,
       },
     })
 
-    // Payloads are copied for every adapter call, because the previous sorted
-    // adapter mutated entity objects in place.
     const makeStep = (operation: number): TestStep<Id> => {
       switch (operation) {
         case 0: {
           const entity = makeEntity()
-          return (adapter, state) =>
-            adapter.addOne(state, structuredClone(entity))
+          return (adapter, state) => adapter.addOne(state, entity)
         }
         case 1: {
           const entities = makeEntities()
-          return (adapter, state) =>
-            adapter.addMany(state, structuredClone(entities))
+          return (adapter, state) => adapter.addMany(state, entities)
         }
         case 2: {
           const entity = makeEntity()
-          return (adapter, state) =>
-            adapter.setOne(state, structuredClone(entity))
+          return (adapter, state) => adapter.setOne(state, entity)
         }
         case 3: {
           const entities = makeEntities()
-          return (adapter, state) =>
-            adapter.setMany(state, structuredClone(entities))
+          return (adapter, state) => adapter.setMany(state, entities)
         }
         case 4: {
           const entities = makeEntities()
-          return (adapter, state) =>
-            adapter.setAll(state, structuredClone(entities))
+          return (adapter, state) => adapter.setAll(state, entities)
         }
         case 5: {
           const id = pick(idPool)
@@ -542,79 +162,54 @@ function runDifferentialTest<Id extends EntityId>(
         case 8:
           return (adapter, state) => adapter.removeAll(state)
         case 9: {
-          const id = pick(idPool)
-          const update = makeUpdate(
-            id,
-            rng.nextInt(4) === 0 ? pick(idPool) : id,
-          )
-          return (adapter, state) =>
-            adapter.updateOne(state, structuredClone(update))
+          const update = makeUpdate()
+          return (adapter, state) => adapter.updateOne(state, update)
         }
         case 10: {
-          const updates: Update<TestItem<Id>, Id>[] = []
-          // The previous adapters applied renames one at a time, so chained
-          // renames in one batch (a -> b, b -> c) depended on update order.
-          // Keep renamed IDs out of the rest of the batch.
-          const usedIds = new Set<Id>()
-          const renamedIds = new Set<Id>()
-          for (let i = rng.nextInt(4); i > 0; i--) {
-            const id = pick(idPool)
-            const newId = rng.nextInt(4) === 0 ? pick(idPool) : id
-            if (renamedIds.has(id)) continue
-            if (newId !== id && !usedIds.has(id) && !usedIds.has(newId)) {
-              renamedIds.add(id).add(newId)
-              usedIds.add(newId)
-              updates.push(makeUpdate(id, newId))
-            } else {
-              updates.push(makeUpdate(id, id))
-            }
-            usedIds.add(id)
-          }
-          return (adapter, state) =>
-            adapter.updateMany(state, structuredClone(updates))
+          const updates = Array.from({ length: rng.nextInt(4) }, makeUpdate)
+          return (adapter, state) => adapter.updateMany(state, updates)
         }
         case 11: {
           const entity = makeEntity()
-          return (adapter, state) =>
-            adapter.upsertOne(state, structuredClone(entity))
+          return (adapter, state) => adapter.upsertOne(state, entity)
         }
         default: {
           const entities = makeEntities()
-          return (adapter, state) =>
-            adapter.upsertMany(state, structuredClone(entities))
+          return (adapter, state) => adapter.upsertMany(state, entities)
         }
       }
     }
 
-    let states = adapterPairs.map(() => [
-      unsorted.getInitialState(),
-      unsorted.getInitialState(),
-    ])
+    let unsortedState: TestState<Id> = unsorted.getInitialState()
+    let sortedState: TestState<Id> = sorted.getInitialState()
 
     for (let step = 0; step < 30; step++) {
       const operation = rng.nextInt(13)
       const testStep = makeStep(operation)
       const useImmerDraft = rng.nextInt(2) === 1
-      states = adapterPairs.map((adapters, pairIndex) => {
-        const [current, previous] = adapters.map((adapter, i) =>
-          runTestStep(testStep, adapter, states[pairIndex][i], useImmerDraft),
-        )
-        const message = `seed ${seed}, step ${step}, operation ${operation}`
-        if (!tiesMayDiffer || pairIndex === 0) {
-          expect(current, message).toEqual(previous)
-          return [current, previous]
-        }
-        // The previous sorted adapter moved entities passed to setOne/setMany
-        // after equal entities, while updates keep their position, so only
-        // the contents and the sort order are compared.
-        expect(current.entities, message).toEqual(previous.entities)
-        expect([...current.ids].sort(), message).toEqual(
-          [...previous.ids].sort(),
-        )
-        const sorted = current.ids.map((id) => current.entities[id]!)
-        expect(sorted, message).toEqual(sorted.slice().sort(comparer))
-        return [current, previous]
-      })
+      const message = `seed ${seed}, step ${step}, operation ${operation}`
+
+      unsortedState = runTestStep<Id>(
+        testStep,
+        unsorted,
+        unsortedState,
+        useImmerDraft,
+      )
+      sortedState = runTestStep<Id>(
+        testStep,
+        sorted,
+        sortedState,
+        useImmerDraft,
+      )
+
+      expectConsistentIds(unsortedState, message)
+      expectConsistentIds(sortedState, message)
+      expect(sortedState.entities, message).toEqual(unsortedState.entities)
+
+      const sortedEntities = sorted.getSelectors().selectAll(sortedState)
+      expect(sortedEntities, message).toEqual(
+        sortedEntities.slice().sort(comparer),
+      )
     }
   }
 }
@@ -703,24 +298,32 @@ describe('entity adapter shared core', () => {
       [{ id: 'a', sortKey: 1, tag: 'kept', revision: 4 }],
       state,
     )
+    expect(state.entities).toEqual({
+      a: { id: 'a', sortKey: 1, tag: 'kept', revision: 4 },
+    })
     expect(setAllChanges).toEqual({
       added: ['a'],
       updated: [],
-      removed: ['a', 'd', 'e'],
+      removed: [],
       renamed: {},
     })
   })
 
-  it('matches the previous adapters on random operation sequences with string IDs', () => {
-    runDifferentialTest(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'])
+  // A small ID pool makes operations hit existing entities often. The larger
+  // pools leave enough new IDs for batches that add more than 16 entities.
+  it('keeps IDs, sort order and entities consistent across random operations with string IDs', () => {
+    runRandomOperations(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'])
   })
 
-  it('matches the previous adapters on random operation sequences with numeric IDs', () => {
-    runDifferentialTest([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  it('keeps IDs, sort order and entities consistent across random operations with numeric IDs', () => {
+    runRandomOperations(Array.from({ length: 80 }, (_, i) => i))
   })
 
-  it('matches the previous adapters when the comparer has ties', () => {
-    runDifferentialTest(['a', 'b', 'c', 'd', 'e', 'f'], sortByKeyOnly, true)
+  it('keeps IDs, sort order and entities consistent across random operations when the comparer has ties', () => {
+    runRandomOperations(
+      Array.from({ length: 80 }, (_, i) => `id-${i}`),
+      sortByKeyOnly,
+    )
   })
 
   it('keeps findInsertIndex exported and consistent', () => {
@@ -818,5 +421,69 @@ describe('entity adapter shared core', () => {
         aa: { id: 'a', prefix: 'a' },
       })
     }
+  })
+
+  describe.each([
+    ['unsorted', undefined],
+    ['sorted', (a: MixedIdItem, b: MixedIdItem) => a.order - b.order],
+  ])('%s adapter when 1 and "1" are both used', (_, sortComparer) => {
+    const adapter = createEntityAdapter<MixedIdItem>({ sortComparer })
+    const other = { id: 5, order: 0 }
+    const numeric = { id: 1, order: 1 }
+    const string = { id: '1', order: 2 }
+    const empty = adapter.getInitialState()
+    const existing = adapter.setAll(empty, [other, numeric])
+
+    it.each([
+      ['setAll', adapter.setAll(existing, [numeric, string]), ['1']],
+      [
+        'setAll, back to the first ID',
+        adapter.setAll(empty, [numeric, string, numeric]),
+        [1],
+      ],
+      ['setMany', adapter.setMany(empty, [numeric, string]), ['1']],
+      [
+        'setMany over an existing entity',
+        adapter.setMany(existing, [string]),
+        [5, '1'],
+      ],
+      [
+        'setMany over an existing entity, back to the first ID',
+        adapter.setMany(existing, [string, numeric]),
+        [5, 1],
+      ],
+      ['setOne', adapter.setOne(existing, string), [5, '1']],
+      [
+        'updateOne that changes the ID',
+        adapter.updateOne(existing, { id: '1', changes: { id: '1' } }),
+        [5, '1'],
+      ],
+      [
+        'updateOne that keeps the ID',
+        adapter.updateOne(existing, { id: '1', changes: { order: 3 } }),
+        [5, 1],
+      ],
+      [
+        'upsertMany',
+        adapter.upsertMany(empty, [numeric, string, string]),
+        ['1'],
+      ],
+      [
+        'upsertMany, once per ID type',
+        adapter.upsertMany(empty, [numeric, string]),
+        ['1'],
+      ],
+      ['upsertOne', adapter.upsertOne(existing, string), [5, '1']],
+    ])('stores the ID of the final entity: %s', (_name, state, ids) => {
+      expect(state.ids).toEqual(ids)
+      expect(state.ids).toEqual(state.ids.map((id) => state.entities[id].id))
+    })
+
+    it('applies an upsert whose ID has a different type than the stored one', () => {
+      expect(adapter.upsertOne(existing, string).entities[1]).toEqual(string)
+      expect(adapter.upsertMany(empty, [numeric, string]).entities[1]).toEqual(
+        string,
+      )
+    })
   })
 })

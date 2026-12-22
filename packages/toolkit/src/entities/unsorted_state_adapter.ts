@@ -10,8 +10,11 @@ export function createUnsortedStateAdapter<T, Id extends EntityId>(
     (state, { added, removed, renamed }) => {
       removeIdsFromState(state, removed)
 
-      for (const key of added) {
-        state.ids.push(key as Id & Draft<Id>)
+      if (added.length > 0) {
+        const { ids } = state
+        for (const key of added) {
+          ids.push(key as Id & Draft<Id>)
+        }
       }
 
       if (Object.keys(renamed).length > 0) {
