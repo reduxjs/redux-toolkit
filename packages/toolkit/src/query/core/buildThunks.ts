@@ -522,12 +522,13 @@ export function buildThunks<
         patches: [],
         inversePatches: [],
         undo: (options?: { ifUnchanged?: boolean }) => {
+          // Even an empty patch would recalculate tags without the query error.
+          if (ret.inversePatches.length === 0) return
           if (options?.ifUnchanged) {
             const latestState = select(
               getState() as ApiRootState<any, any, any>,
             )
             if (
-              ret.patches.length === 0 ||
               latestState.status === STATUS_UNINITIALIZED ||
               !Object.is(latestState.data, patchedData)
             ) {
