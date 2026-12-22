@@ -472,8 +472,8 @@ importers:
         specifier: ^0.3.0
         version: 0.3.0
       immer:
-        specifier: ^11.2.16
-        version: 11.2.16
+        specifier: ^11.2.26
+        version: 11.2.26
       redux:
         specifier: ^5.0.1
         version: 5.0.1
@@ -4570,8 +4570,8 @@ packages:
     engines: {node: '>=16.x'}
     hasBin: true
 
-  immer@11.2.16:
-    resolution: {integrity: sha512-6bHcAbK1Wi2iAzaFWu7BYJc0h8GZPRjl30oMsdsWMJEdgi/2T3FdNz+q2I+yXRvz6JXG9a1eTCMkdLUYXimp+w==}
+  immer@11.2.26:
+    resolution: {integrity: sha512-NHZ1azJ8XTJY0eShnZuSFlvWY+jwtmpx1J69sXHssT9Fl9teTT1en/Majtd/2Ya6JlQwdlwBgKXECybMjgPdqw==}
 
   immer@11.2.9:
     resolution: {integrity: sha512-IQ4UEtXjZjyefyWjtLEDXUSrF6T2hwjKPi6BIJl3bY/2XXW24d6cNGdXJSBOA/+KNnuiXkZY6DR0C3efolhitA==}
@@ -12172,7 +12172,7 @@ snapshots:
     dependencies:
       queue: 6.0.2
 
-  immer@11.2.16: {}
+  immer@11.2.26: {}
 
   immer@11.2.9: {}
 
