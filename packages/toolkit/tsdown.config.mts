@@ -125,6 +125,29 @@ export default defineConfig((overrideOptions): TsdownOptions[] => {
 
     {
       ...commonOptions,
+      name: 'Redux-Toolkit-Core-Browser',
+      entry: { 'redux-toolkit.browser': 'src/index.ts' },
+      outExtensions: () => ({ js: '.mjs' }),
+      platform: 'browser',
+      env: { NODE_ENV: 'production' },
+      minify: true,
+      define: { process: 'undefined' },
+      format: ['esm'],
+    },
+    ...nestedEntryPoints.map(({ dir, source, prefix }): TsdownOptions => ({
+      ...nestedCommonOptions,
+      name: `Redux-Toolkit-Nested-Browser-${prefix}`,
+      entry: { [`${dir}/${prefix}.browser`]: source },
+      outExtensions: () => ({ js: '.mjs' }),
+      platform: 'browser',
+      env: { NODE_ENV: 'production' },
+      minify: true,
+      define: { process: 'undefined' },
+      format: ['esm'],
+    })),
+
+    {
+      ...commonOptions,
       name: 'Redux-Toolkit-Type-Definitions',
       entry: { index: 'src/index.ts' },
       onSuccess: copyUncheckedIndexed,

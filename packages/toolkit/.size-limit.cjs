@@ -1,7 +1,7 @@
 const webpack = require('webpack')
 let { join } = require('path')
 
-const esmSuffixes = ['modern.mjs']
+const esmSuffixes = ['modern.mjs', 'browser.mjs']
 
 function withRtkPath(suffix) {
   /**
