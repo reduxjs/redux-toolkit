@@ -18,20 +18,22 @@ const require = createRequire(__filename);
  * Generates RTK Query endpoints from an OpenAPI schema and returns the
  * formatted source code.
  *
- * @param options - The generation options, without {@linkcode OutputFileOptions.outputFile | outputFile}.
+ * @param options - The generation options, without {@linkcode OutputFileOptions.outputFile | outputFile} and {@linkcode OutputFileOptions.outputTypesFile | outputTypesFile}.
  * @returns A {@linkcode Promise | promise} resolving to the generated source code.
  *
  * @since 1.0.0
  * @public
  */
 export async function generateEndpoints(
-  options: Omit<GenerationOptions, 'outputFile'> & { outputFile?: never }
+  options: Omit<GenerationOptions, 'outputFile' | 'outputTypesFile'> & { outputFile?: never; outputTypesFile?: never }
 ): Promise<string>;
 
 /**
  * Generates RTK Query endpoints from an OpenAPI schema and writes the
  * formatted source code to
- * {@linkcode OutputFileOptions.outputFile | outputFile}.
+ * {@linkcode OutputFileOptions.outputFile | outputFile}, and the generated
+ * types to {@linkcode OutputFileOptions.outputTypesFile | outputTypesFile}
+ * if it is set.
  *
  * @param options - The generation options, including {@linkcode OutputFileOptions.outputFile | outputFile}.
  * @returns A {@linkcode Promise | promise} resolving once the file has been written.
@@ -50,17 +52,31 @@ export async function generateEndpoints(options: GenerationOptions): Promise<str
     ? options.schemaFile
     : path.resolve(process.cwd(), schemaLocation);
 
+  const { outputFile, outputTypesFile, prettierConfigFile } = options;
+  if (
+    outputTypesFile &&
+    outputFile &&
+    path.resolve(process.cwd(), outputTypesFile) === path.resolve(process.cwd(), outputFile)
+  ) {
+    throw new Error(`\`outputTypesFile\` must differ from \`outputFile\`, but both are ${outputFile}.`);
+  }
+
   const sourceCode = await enforceOazapftsTsVersion(async () => {
     return generateApi(schemaAbsPath, options);
   });
-  const { outputFile, prettierConfigFile } = options;
   if (outputFile) {
     fs.writeFileSync(
       path.resolve(process.cwd(), outputFile),
-      await prettify(outputFile, sourceCode, prettierConfigFile)
+      await prettify(outputFile, sourceCode.api, prettierConfigFile)
     );
+    if (outputTypesFile && sourceCode.types !== undefined) {
+      fs.writeFileSync(
+        path.resolve(process.cwd(), outputTypesFile),
+        await prettify(outputTypesFile, sourceCode.types, prettierConfigFile)
+      );
+    }
   } else {
-    return await prettify(null, sourceCode, prettierConfigFile);
+    return await prettify(null, sourceCode.api, prettierConfigFile);
   }
 }
 
@@ -74,6 +90,7 @@ export async function generateEndpoints(options: GenerationOptions): Promise<str
  *
  * @param fullConfig - The parsed config file.
  * @returns One fully merged options object per output file.
+ * @throws An {@linkcode Error} if several output files share the same {@linkcode OutputFileOptions.outputTypesFile | outputTypesFile}, as each would overwrite the types of the others, or if an {@linkcode OutputFileOptions.outputTypesFile | outputTypesFile} is also used as an output file.
  *
  * @since 1.0.0
  * @public
@@ -93,6 +110,24 @@ export function parseConfig(fullConfig: ConfigFile) {
   } else {
     outFiles.push(fullConfig);
   }
+
+  const outputFilePaths = new Set(outFiles.map(({ outputFile }) => path.resolve(process.cwd(), outputFile)));
+  const typesFileOwners: Record<string, string> = {};
+  for (const { outputFile, outputTypesFile } of outFiles) {
+    if (!outputTypesFile) continue;
+    const typesFile = path.resolve(process.cwd(), outputTypesFile);
+    const owner = typesFileOwners[typesFile];
+    if (owner !== undefined) {
+      throw new Error(
+        `\`outputTypesFile\` ${outputTypesFile} is used by both ${owner} and ${outputFile}, but must be unique per output file.`
+      );
+    }
+    if (outputFilePaths.has(typesFile)) {
+      throw new Error(`\`outputTypesFile\` ${outputTypesFile} of ${outputFile} would overwrite an output file.`);
+    }
+    typesFileOwners[typesFile] = outputFile;
+  }
+
   return outFiles;
 }
 

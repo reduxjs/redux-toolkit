@@ -315,7 +315,8 @@ export interface CommonOptions {
 
   /**
    * Will generate imports with file extension matching the expected compiled
-   * output of the {@linkcode CommonOptions.apiFile | apiFile}.
+   * output of the {@linkcode CommonOptions.apiFile | apiFile} and the
+   * {@linkcode OutputFileOptions.outputTypesFile | outputTypesFile}.
    *
    * @default false
    */
@@ -447,6 +448,21 @@ export interface OutputFileOptions extends Partial<CommonOptions> {
    * The output file path for the generated code.
    */
   outputFile: string;
+
+  /**
+   * If present, every generated type (schema types, enums, regex constants
+   * and the endpoint argument and response types) is written to this file
+   * instead of {@linkcode OutputFileOptions.outputFile | outputFile}, which
+   * imports the types it needs from it. This lets the types be imported
+   * without also importing the endpoint injection.
+   *
+   * Requires {@linkcode OutputFileOptions.outputFile | outputFile}, and must
+   * be unique per output file.
+   *
+   * @default undefined
+   * @since 2.3.0
+   */
+  outputTypesFile?: string;
 
   /**
    * Filters which endpoints will be generated in this output file.
