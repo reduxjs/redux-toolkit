@@ -26,7 +26,7 @@ import type {
   UseQuerySubscriptionOptions,
   UseQuerySubscriptionResult,
 } from './buildHooks'
-import { reactUse, useMemo, useRef } from './reactImports'
+import { reactUse, useEffect, useMemo, useRef } from './reactImports'
 import { skipToken } from './rtkqImports'
 import { useStableQueryArgs } from './useSerializedStableValue'
 import { useShallowStableValue } from './useShallowStableValue'
@@ -393,6 +393,24 @@ type QueryRefEndpoint = ApiEndpointInfiniteQuery<
   useInfiniteQueryState?: QueryStateHook
 }
 
+// The refs from renders that have not committed, by request ID.
+const uncommittedRefsByStore = new WeakMap<
+  object,
+  Map<string | undefined, InfiniteQueryRef<any>>
+>()
+
+function getUncommittedRefs(dispatch: object) {
+  let refs = uncommittedRefsByStore.get(dispatch)
+  if (!refs) uncommittedRefsByStore.set(dispatch, (refs = new Map()))
+  return refs
+}
+
+const selectEntry = (
+  dispatch: ReturnType<QueryRefDispatchHook>,
+  endpoint: QueryRefEndpoint,
+  arg: unknown,
+) => dispatch((_, getState) => endpoint.select(arg)(getState()))
+
 /**
  * Builds `useStartQuery` (or `useStartInfiniteQuery`) for one endpoint.
  * Query and infinite query endpoints share the code; they differ in the
@@ -428,15 +446,39 @@ export function buildStartQueryHook({
     // Starting the request here instead of in an effect lets a reader in the
     // same render suspend on it. `retainFor` keeps the entry if this render
     // never commits; once it commits, the subscription below keeps it.
-    const queryRef = useMemo(
-      () =>
-        stableArg === skipToken
-          ? undefined
-          : dispatch(
-              endpoint.startQuery(stableArg, { retainFor, initialPageParam }),
-            ),
-      [dispatch, endpoint, stableArg, retainFor, initialPageParam],
-    )
+    //
+    // React discards this memo when a suspended render never commits, and
+    // `startQuery` refetches an entry that failed without data. A request
+    // that failed before its render committed gives back the same ref, so
+    // the reader throws the error instead of waiting for another request.
+    const queryRef = useMemo(() => {
+      if (stableArg === skipToken) return undefined
+      const uncommittedRefs = getUncommittedRefs(dispatch)
+      const { isError, data, requestId } = selectEntry(
+        dispatch,
+        endpoint,
+        stableArg,
+      )
+      const failedRef =
+        isError && data === undefined && uncommittedRefs.get(requestId)
+      if (failedRef) return failedRef
+      const newRef = dispatch(
+        endpoint.startQuery(stableArg, { retainFor, initialPageParam }),
+      )
+      uncommittedRefs.set(
+        selectEntry(dispatch, endpoint, stableArg).requestId,
+        newRef,
+      )
+      return newRef
+    }, [dispatch, endpoint, stableArg, retainFor, initialPageParam])
+
+    // Runs before the subscription's effect, which can start a new request.
+    // A component that mounts after this one committed retries the failure.
+    useEffect(() => {
+      getUncommittedRefs(dispatch).delete(
+        selectEntry(dispatch, endpoint, stableArg).requestId,
+      )
+    }, [dispatch, endpoint, stableArg, queryRef])
 
     const { refetch, fetchNextPage, fetchPreviousPage } = useSubscription(
       arg,
