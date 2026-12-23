@@ -159,7 +159,7 @@ const retryWithBackoff: BaseQueryEnhancer<
     try {
       const result = await baseQuery(args, api, extraOptions)
       // baseQueries _should_ return an error property, so we should check for that and throw it to continue retrying
-      if (result.error) {
+      if (result.error != null) {
         throw new HandledError(result)
       }
       return result

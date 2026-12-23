@@ -522,12 +522,13 @@ export function buildThunks<
         patches: [],
         inversePatches: [],
         undo: (options?: { ifUnchanged?: boolean }) => {
+          // Even an empty patch would recalculate tags without the query error.
+          if (ret.inversePatches.length === 0) return
           if (options?.ifUnchanged) {
             const latestState = select(
               getState() as ApiRootState<any, any, any>,
             )
             if (
-              ret.patches.length === 0 ||
               latestState.status === STATUS_UNINITIALIZED ||
               !Object.is(latestState.data, patchedData)
             ) {
@@ -673,6 +674,7 @@ export function buildThunks<
     // Hydrated values were validated by `hydrate` and are already final,
     // so the request schemas don't run on them here.
     const isHydrate = isQuery && arg.startReason === 'hydrate'
+    let requestQueryArg: unknown = arg.originalArgs
 
     try {
       let transformResponse: TransformCallback = defaultTransformResponse
@@ -745,6 +747,7 @@ export function buildThunks<
             {}, // we don't have a meta yet, so we can't pass it
           )
         }
+        requestQueryArg = finalQueryArg
 
         if (forceQueryFn) {
           // upsertQueryData relies on this to pass in the user-provided value
@@ -781,7 +784,7 @@ export function buildThunks<
             err = `${what} did not return anything.`
           } else if (typeof result !== 'object') {
             err = `${what} did not return an object.`
-          } else if (result.error && result.data) {
+          } else if (result.error != null && result.data != null) {
             err = `${what} returned an object containing both \`error\` and \`result\`.`
           } else if (result.error === undefined && result.data === undefined) {
             err = `${what} returned an object containing neither a valid \`error\` and \`result\`. At least one of them should not be \`undefined\``
@@ -804,7 +807,9 @@ export function buildThunks<
           }
         }
 
-        if (result.error) throw new HandledError(result.error, result.meta)
+        if (result.error != null) {
+          throw new HandledError(result.error, result.meta)
+        }
 
         let { data } = result
 
@@ -872,15 +877,12 @@ export function buildThunks<
           | InfiniteData<unknown, unknown>
           | undefined
 
-        // When the arg changes or the user forces a refetch,
-        // we don't include the `direction` flag. This lets us distinguish
-        // between actually refetching with a forced query, vs just fetching
-        // the next page.
-        const isForcedQueryNeedingRefetch = // arg.forceRefetch
-          isForcedQuery(arg, getState()) &&
-          !(arg as InfiniteQueryThunkArg<any>).direction
+        // Only a page fetch has a `direction`, and it adds to the cached pages.
+        // Any other request fetches every page again, so it starts empty.
         const existingData = (
-          isForcedQueryNeedingRefetch || !cachedData ? blankData : cachedData
+          (arg as InfiniteQueryThunkArg<any>).direction && cachedData
+            ? cachedData
+            : blankData
         ) as InfiniteData<unknown, unknown>
 
         // If the thunk specified a direction and we do have at least one page,
@@ -920,8 +922,9 @@ export function buildThunks<
               data: (result.data as InfiniteData<unknown, unknown>).pages[0],
             } as QueryReturnValue
           } else if (refetchCachedPages) {
-            // Fetch remaining pages
-            for (let i = 1; i < totalPages; i++) {
+            // Fetch remaining pages. An aborted request has already been
+            // rejected, so its result is not used.
+            for (let i = 1; i < totalPages && !signal.aborted; i++) {
               const param = getNextPageParam(
                 infiniteQueryOptions,
                 result.data as InfiniteData<unknown, unknown>,
@@ -1003,7 +1006,7 @@ export function buildThunks<
           let transformedErrorResponse = await transformErrorResponse(
             value,
             meta,
-            arg.originalArgs,
+            requestQueryArg,
           )
           if (
             errorResponseSchema &&

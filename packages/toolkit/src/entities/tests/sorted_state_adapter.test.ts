@@ -47,6 +47,125 @@ describe('Sorted State Adapter', () => {
     state = { ids: [], entities: {} }
   })
 
+  it('keeps existing and incoming ties in order when adding a batch', () => {
+    const existing = { ...TheHobbit, id: 'original' }
+    const initial = adapter.addOne(state, existing)
+    const tied = Array.from({ length: 20 }, (_, i) => ({
+      ...existing,
+      id: 'book-' + i,
+    }))
+    const next = adapter.addMany(initial, [
+      ...tied,
+      { ...existing, id: 'earlier', title: 'A' },
+    ])
+    expect(next.ids).toEqual(['earlier', 'original', ...tied.map((b) => b.id)])
+    expect(initial.ids).toEqual(['original'])
+  })
+
+  it('orders a large batch the same as adding its items one at a time', () => {
+    const numeric = createEntityAdapter<{ id: number; order: number }>({
+      sortComparer: (a, b) => a.order - b.order,
+    })
+    const initial = numeric.setAll(
+      numeric.getInitialState(),
+      Array.from({ length: 10 }, (_, i) => ({ id: i, order: i % 4 })),
+    )
+    const batch = Array.from({ length: 17 }, (_, i) => ({
+      id: 100 + i,
+      order: (i * 7) % 5,
+    }))
+
+    const oneAtATime = batch.reduce(
+      (current, item) => numeric.addOne(current, item),
+      initial,
+    )
+    const merged = numeric.addMany(initial, batch)
+    const withUpdate = createNextState(initial, (draft) => {
+      numeric.updateOne(draft, { id: 0, changes: { order: 3 } })
+      numeric.addMany(draft, batch)
+    })
+    const withUpdateOneAtATime = createNextState(initial, (draft) => {
+      numeric.updateOne(draft, { id: 0, changes: { order: 3 } })
+      for (const item of batch) numeric.addOne(draft, item)
+    })
+
+    expect(merged.ids).toEqual(oneAtATime.ids)
+    expect(withUpdate.ids).toEqual(withUpdateOneAtATime.ids)
+  })
+
+  it('inserts a single added entity at its sorted position', () => {
+    const numeric = createEntityAdapter<{ id: number; order: number }>({
+      sortComparer: (a, b) => a.order - b.order,
+    })
+    const initial = numeric.setAll(numeric.getInitialState(), [
+      { id: 1, order: 10 },
+      { id: 2, order: 20 },
+      { id: 3, order: 20 },
+      { id: 4, order: 30 },
+    ])
+
+    expect(numeric.addOne(initial, { id: 9, order: 0 }).ids).toEqual([
+      9, 1, 2, 3, 4,
+    ])
+    expect(numeric.addOne(initial, { id: 9, order: 15 }).ids).toEqual([
+      1, 9, 2, 3, 4,
+    ])
+    expect(numeric.addOne(initial, { id: 9, order: 20 }).ids).toEqual([
+      1, 2, 3, 9, 4,
+    ])
+    expect(numeric.addOne(initial, { id: 9, order: 40 }).ids).toEqual([
+      1, 2, 3, 4, 9,
+    ])
+    expect(initial.ids).toEqual([1, 2, 3, 4])
+  })
+
+  it('compares a single add against entities updated earlier in the same draft', () => {
+    const numeric = createEntityAdapter<{ id: number; order: number }>({
+      sortComparer: (a, b) => a.order - b.order,
+    })
+    const initial = numeric.setAll(numeric.getInitialState(), [
+      { id: 1, order: 10 },
+      { id: 2, order: 20 },
+    ])
+
+    const next = createNextState(initial, (draft) => {
+      numeric.updateOne(draft, { id: 1, changes: { order: 30 } })
+      numeric.addOne(draft, { id: 3, order: 25 })
+    })
+
+    expect(next.ids).toEqual([2, 3, 1])
+  })
+
+  it('checks the current draft IDs for single adds and upserts', () => {
+    const initial = adapter.addOne(state, TheHobbit)
+    const next = createNextState(initial, (draft) => {
+      adapter.removeOne(draft, TheHobbit.id)
+      adapter.upsertOne(draft, { ...TheHobbit, title: 'Z' })
+      adapter.addOne(draft, TheHobbit)
+      adapter.addOne(draft, AnimalFarm)
+    })
+
+    expect(next.ids).toEqual([AnimalFarm.id, TheHobbit.id])
+    expect(next.entities[TheHobbit.id]?.title).toBe('Z')
+  })
+
+  it('upsertOne updates an existing numeric ID and adds a new one', () => {
+    const numeric = createEntityAdapter<{ id: number; order: number }>({
+      sortComparer: (a, b) => a.order - b.order,
+    })
+    const initial = numeric.setAll(numeric.getInitialState(), [
+      { id: 1, order: 1 },
+      { id: 2, order: 2 },
+    ])
+
+    const updated = numeric.upsertOne(initial, { id: 1, order: 3 })
+    expect(updated.ids).toEqual([2, 1])
+    expect(updated.entities[1]).toEqual({ id: 1, order: 3 })
+
+    const added = numeric.upsertOne(initial, { id: 3, order: 0 })
+    expect(added.ids).toEqual([3, 1, 2])
+  })
+
   it('should let you add one entity to the state', () => {
     const withOneEntity = adapter.addOne(state, TheGreatGatsby)
 
@@ -623,6 +742,33 @@ describe('Sorted State Adapter', () => {
     })
   })
 
+  it('should not mutate a frozen entity when upsertMany adds it and then applies changes to it', () => {
+    const withUpserts = adapter.upsertMany(state, [
+      TheGreatGatsby,
+      { ...TheGreatGatsby, title: 'Zack' },
+    ])
+
+    expect(withUpserts).toEqual({
+      ids: [TheGreatGatsby.id],
+      entities: {
+        [TheGreatGatsby.id]: { ...TheGreatGatsby, title: 'Zack' },
+      },
+    })
+    expect(TheGreatGatsby.title).toBe('The Great Gatsby')
+  })
+
+  it('should not mutate an entity added earlier in the same reducer when updating it', () => {
+    const book = { ...TheGreatGatsby }
+
+    const result = createNextState(state, (draft) => {
+      adapter.addOne(draft, book)
+      adapter.updateOne(draft, { id: book.id, changes: { title: 'Zack' } })
+    })
+
+    expect(result.entities[book.id]).toEqual({ ...book, title: 'Zack' })
+    expect(book.title).toBe('The Great Gatsby')
+  })
+
   it('should let you add a new entity in the state with setOne() and keep the sorting', () => {
     const withMany = adapter.setAll(state, [AnimalFarm, TheHobbit])
     const withOneMore = adapter.setOne(withMany, TheGreatGatsby)
@@ -952,7 +1098,7 @@ describe('Sorted State Adapter', () => {
           // Will overwrite `state.ids` with a plain array
           adapter.removeAll(state)
 
-          // will call `splitAddedUpdatedEntities` and call `current(state.ids)`
+          // Reads `state.ids` while it's a plain array
           adapter.upsertMany(state, [book1])
         },
       },
@@ -976,7 +1122,7 @@ describe('Sorted State Adapter', () => {
           // Will overwrite `state.ids` with a plain array
           adapter.removeAll(state)
 
-          // will call `splitAddedUpdatedEntities` and call `current(state.ids)`
+          // Reads `state.ids` while it's a plain array
           adapter.addOne(state, book1)
           adapter.addOne(state, book2)
         },
@@ -1018,6 +1164,56 @@ describe('Sorted State Adapter', () => {
     expect(result.ids).toEqual(['a']) // no duplicate ids
     // BUG: currently returns 'First' (first wins), should return 'Second' (last wins)
     expect(result.entities['a']?.title).toBe('Second')
+  })
+
+  it('keeps the input order of tied numeric ids in setAll and setMany, like addMany', () => {
+    const adapter = createEntityAdapter<{ id: number; order: number }>({
+      sortComparer: (a, b) => a.order - b.order,
+    })
+    const items = [
+      { id: 3, order: 1 },
+      { id: 1, order: 1 },
+      { id: 2, order: 1 },
+    ]
+
+    expect(adapter.addMany(adapter.getInitialState(), items).ids).toEqual([
+      3, 1, 2,
+    ])
+    expect(adapter.setAll(adapter.getInitialState(), items).ids).toEqual([
+      3, 1, 2,
+    ])
+    expect(adapter.setMany(adapter.getInitialState(), items).ids).toEqual([
+      3, 1, 2,
+    ])
+
+    const withOne = adapter.addOne(adapter.getInitialState(), {
+      id: 9,
+      order: 0,
+    })
+    expect(adapter.setMany(withOne, items).ids).toEqual([9, 3, 1, 2])
+  })
+
+  it('treats 1 and "1" as one id in setAll and setMany, last item wins', () => {
+    const adapter = createEntityAdapter<{ id: number | string; order: number }>(
+      {
+        sortComparer: (a, b) => a.order - b.order,
+      },
+    )
+    const items = [
+      { id: 1, order: 1 },
+      { id: '1', order: 2 },
+    ]
+
+    const afterSetAll = adapter.setAll(adapter.getInitialState(), items)
+    expect(afterSetAll.ids).toEqual(['1'])
+    expect(afterSetAll.entities[1]).toBe(items[1])
+    expect(
+      adapter.upsertOne(afterSetAll, { id: '1', order: 3 }).entities[1],
+    ).toEqual({ id: '1', order: 3 })
+
+    const afterSetMany = adapter.setMany(adapter.getInitialState(), items)
+    expect(afterSetMany.ids).toEqual(['1'])
+    expect(afterSetMany.entities[1]).toBe(items[1])
   })
 
   describe('can be used mutably when wrapped in createNextState', () => {

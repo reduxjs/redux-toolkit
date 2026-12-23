@@ -24,6 +24,24 @@ afterAll(() => {
 })
 
 describe('findNonSerializableValue', () => {
+  it('reuses frozen descendants when checking a new parent', () => {
+    const read = vi.fn(() => 1)
+    const child = Object.freeze({
+      get value() {
+        return read()
+      },
+    })
+    const cache = new WeakSet<object>()
+    const check = (value: object) =>
+      findNonSerializableValue(value, '', isPlain, undefined, [], cache)
+    check(child)
+    read.mockClear()
+    const parent = Object.freeze({ child })
+    expect(check(parent)).toBe(false)
+    expect(cache.has(parent)).toBe(true)
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('Should return false if no matching values are found', () => {
     const obj = {
       a: 42,

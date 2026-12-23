@@ -426,6 +426,10 @@ export function buildSlice({
         : payload
   }
 
+  // Entries that were in flight when the state was saved are not rehydrated
+  const shouldRehydrateQuery = (entry: QueryState<any>[string]) =>
+    entry?.status === STATUS_FULFILLED || entry?.status === STATUS_REJECTED
+
   const querySlice = createSlice({
     name: `${reducerPath}/queries`,
     initialState: initialState as QueryState<any>,
@@ -691,11 +695,7 @@ export function buildSlice({
         .addMatcher(hasRehydrationInfo, (draft, action) => {
           const { queries } = extractRehydrationInfo(action)!
           for (const [key, entry] of Object.entries(queries)) {
-            if (
-              // do not rehydrate entries that were currently in flight.
-              entry?.status === STATUS_FULFILLED ||
-              entry?.status === STATUS_REJECTED
-            ) {
+            if (shouldRehydrateQuery(entry)) {
               draft[key] = entry
             }
           }
@@ -805,13 +805,17 @@ export function buildSlice({
             writtenKeys.add(queryCacheKey)
             removeCacheKeyFromTags(draft, queryCacheKey)
 
+            // The key is now in none of its old buckets, so a bucket can only
+            // already hold it if `providedTags` lists the same tag twice.
+            // Tracking the buckets written here avoids scanning shared buckets,
+            // which grow with the number of cache entries.
+            const writtenBuckets = new Set<QueryCacheKey[]>()
             for (const { type, id } of providedTags) {
               const subscribedQueries = ((draft.tags[type] ??= {})[
                 id ?? '__internal_without_id'
               ] ??= [])
-              const alreadySubscribed =
-                subscribedQueries.includes(queryCacheKey)
-              if (!alreadySubscribed) {
+              if (!writtenBuckets.has(subscribedQueries)) {
+                writtenBuckets.add(subscribedQueries)
                 subscribedQueries.push(queryCacheKey)
               }
             }
@@ -838,24 +842,21 @@ export function buildSlice({
           },
         )
         .addMatcher(hasRehydrationInfo, (draft, action) => {
-          const { provided } = extractRehydrationInfo(action)!
-          for (const [type, incomingTags] of Object.entries(
-            provided.tags ?? {},
-          )) {
-            for (const [id, cacheKeys] of Object.entries(incomingTags)) {
-              const subscribedQueries = ((draft.tags[type] ??= {})[
-                id ?? '__internal_without_id'
-              ] ??= [])
-              for (const queryCacheKey of cacheKeys) {
-                const alreadySubscribed =
-                  subscribedQueries.includes(queryCacheKey)
-                if (!alreadySubscribed) {
-                  subscribedQueries.push(queryCacheKey)
-                }
-                draft.keys[queryCacheKey] = provided.keys[queryCacheKey]
-              }
-            }
-          }
+          const { provided, queries } = extractRehydrationInfo(action)!
+          invalidationSlice.caseReducers.updateProvidedBy(
+            draft,
+            invalidationSlice.actions.updateProvidedBy(
+              Object.entries(provided.keys ?? {})
+                // A skipped entry keeps its local data, so it keeps its local tags
+                .filter(([queryCacheKey]) =>
+                  shouldRehydrateQuery(queries[queryCacheKey]),
+                )
+                .map(([queryCacheKey, providedTags]) => ({
+                  queryCacheKey: queryCacheKey as QueryCacheKey,
+                  providedTags,
+                })),
+            ),
+          )
         })
         .addMatcher(
           isAnyOf(
