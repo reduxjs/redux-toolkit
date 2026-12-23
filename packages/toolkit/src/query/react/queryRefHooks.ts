@@ -212,9 +212,10 @@ export type UseSuspenseQueryOptions<
  * has no data, and otherwise returns the same result as `useReadQuery`.
  *
  * Because the component suspends before it mounts, the entry is kept by
- * `retainFor` until it does. Requests in sibling components that each call
- * `useSuspenseQuery` start one after another. To start them together, call
- * `useStartQuery` above the `<Suspense>` boundary and `useReadQuery` below it.
+ * `retainFor` until it does. Several `useSuspenseQuery` calls in one component,
+ * or in a component and its children, start their requests one after another.
+ * To start them together, call `useStartQuery` above the `<Suspense>` boundary
+ * and `useReadQuery` below it.
  *
  * Pass `skipToken` as the arg to skip the query; the result is then the
  * uninitialized query state and `data` is `undefined`.

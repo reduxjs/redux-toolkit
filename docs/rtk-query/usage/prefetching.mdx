@@ -19,7 +19,7 @@ There are a handful of situations that you may want to do this, but some very co
 3. User hovers over a next pagination button
 4. User navigates to a page and you know that some components down the tree will require said data. This way, you can prevent fetching waterfalls.
 
-If a component will suspend on the data, use a [query ref](./suspense.mdx#query-refs-vs-prefetching) instead.
+If you are loading data for a specific component that will suspend on it, consider a [query ref](./suspense.mdx#query-refs-vs-prefetching) instead.
 
 ## Prefetching vs Subscriptions
 
