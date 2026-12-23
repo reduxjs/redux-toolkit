@@ -212,6 +212,13 @@ export interface ApiModules<
   }
 }
 
+type RunningQueryResult<Definition> =
+  Definition extends QueryDefinition<any, any, any, any>
+    ? QueryActionCreatorResult<Definition>
+    : Definition extends InfiniteQueryDefinition<any, any, any, any, any>
+      ? InfiniteQueryActionCreatorResult<Definition>
+      : never
+
 /**
  * A collection of utility thunks for various situations.
  */
@@ -234,11 +241,7 @@ export type ApiUtil<
     endpointName: EndpointName,
     arg: QueryArgFromAnyQueryDefinition<Definitions, EndpointName>,
   ): ThunkWithReturnValue<
-    | QueryActionCreatorResult<Definitions[EndpointName] & { type: 'query' }>
-    | InfiniteQueryActionCreatorResult<
-        Definitions[EndpointName] & { type: 'infinitequery' }
-      >
-    | undefined
+    RunningQueryResult<Definitions[EndpointName]> | undefined
   >
 
   /**
@@ -256,7 +259,10 @@ export type ApiUtil<
     fixedCacheKeyOrRequestId: string,
   ): ThunkWithReturnValue<
     | MutationActionCreatorResult<
-        Definitions[EndpointName] & { type: 'mutation' }
+        Extract<
+          Definitions[EndpointName],
+          MutationDefinition<any, any, any, any>
+        >
       >
     | undefined
   >

@@ -48,4 +48,4 @@ autoInstallPeers: false
 linkWorkspacePackages: false
 
 minimumReleaseAgeExclude:
-  - immer@11.2.14
+  - immer@11.2.16 || 11.2.26

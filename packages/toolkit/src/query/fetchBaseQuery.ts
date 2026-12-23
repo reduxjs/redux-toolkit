@@ -144,7 +144,7 @@ export type FetchBaseQueryArgs = {
   ) => Promise<Response>
   paramsSerializer?: (params: Record<string, any>) => string
   /**
-   * By default, we only check for 'application/json' and 'application/vnd.api+json' as the content-types for json. If you need to support another format, you can pass
+   * By default, we only check for 'application/json', 'application/vnd.api+json', and the configured `jsonContentType` as the content-types for json. If you need to support another format, you can pass
    * in a predicate function for your given api to get the same automatic stringifying behavior
    * @example
    * ```ts
@@ -226,8 +226,10 @@ export function fetchBaseQuery({
   prepareHeaders = (x) => x,
   fetchFn = defaultFetchFn,
   paramsSerializer,
-  isJsonContentType = defaultIsJsonContentType,
   jsonContentType = 'application/json',
+  isJsonContentType = (headers) =>
+    defaultIsJsonContentType(headers) ||
+    headers.get('content-type') === jsonContentType,
   jsonReplacer,
   timeout: defaultTimeout,
   responseHandler: globalResponseHandler,
@@ -252,7 +254,8 @@ export function fetchBaseQuery({
       ...rest
     } = typeof arg == 'string' ? { url: arg } : arg
 
-    const timeoutController = timeout ? timeoutSignal(timeout) : undefined
+    const timeoutController =
+      timeout && timeout !== Infinity ? timeoutSignal(timeout) : undefined
     let composedSignal: ReturnType<typeof anySignal> | undefined
     try {
       let config: RequestInit = {
@@ -280,29 +283,25 @@ export function fetchBaseQuery({
           extraOptions,
         })) || headers
 
-      const bodyIsJsonifiable = isJsonifiable(config.body)
-
-      // For non-jsonifiable bodies, remove content-type when the runtime has to set it
-      // (FormData, URLSearchParams) or when it's a JSON type that doesn't fit the body
-      // (e.g. set for every request in prepareHeaders). Other explicit types are kept, so binary
-      // uploads can send e.g. application/octet-stream. String bodies keep theirs (text/plain, text/html, etc.)
-      if (
+      if (isJsonifiable(config.body)) {
+        if (!config.headers.has('content-type')) {
+          config.headers.set('content-type', jsonContentType)
+        }
+        if (isJsonContentType(config.headers)) {
+          config.body = JSON.stringify(config.body, jsonReplacer)
+        }
+      } else if (
+        // For non-jsonifiable bodies, remove content-type when the runtime has to set it
+        // (FormData, URLSearchParams) or when it's a JSON type that doesn't fit the body
+        // (e.g. set for every request in prepareHeaders). Other explicit types are kept, so binary
+        // uploads can send e.g. application/octet-stream. String bodies keep theirs (text/plain, text/html, etc.)
         config.body != null &&
-        !bodyIsJsonifiable &&
         typeof config.body !== 'string' &&
         (needsRuntimeContentType(config.body) ||
           defaultIsJsonContentType(config.headers) ||
           isJsonContentType(config.headers))
       ) {
         config.headers.delete('content-type')
-      }
-
-      if (!config.headers.has('content-type') && bodyIsJsonifiable) {
-        config.headers.set('content-type', jsonContentType)
-      }
-
-      if (bodyIsJsonifiable && isJsonContentType(config.headers)) {
-        config.body = JSON.stringify(config.body, jsonReplacer)
       }
 
       // Set Accept header based on responseHandler if not already set

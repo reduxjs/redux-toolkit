@@ -2359,11 +2359,18 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
 
       const [promise, setPromise] = useState<MutationActionCreatorResult<any>>()
 
+      // Every call this hook has not cleaned up yet, oldest first. React never
+      // renders a call that a newer one replaces in the same update.
+      const callsRef = useRef<MutationActionCreatorResult<any>[]>([])
+
       useEffect(
         () => () => {
-          if (!promise?.arg.fixedCacheKey) {
-            promise?.reset()
-          }
+          const calls = callsRef.current
+          calls.splice(0, calls.indexOf(promise!) + 1).forEach((call) => {
+            if (!call.arg.fixedCacheKey) {
+              call.reset()
+            }
+          })
         },
         [promise],
       )
@@ -2371,6 +2378,7 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       const triggerMutation = useCallback(
         function (arg: Parameters<typeof initiate>['0']) {
           const promise = dispatch(initiate(arg, { fixedCacheKey }))
+          callsRef.current.push(promise)
           setPromise(promise)
           return promise
         },

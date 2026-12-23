@@ -1,5 +1,6 @@
 import { noop } from '@internal/listenerMiddleware/utils'
 import { configureStore } from '@reduxjs/toolkit'
+import type { BaseQueryFn } from '@reduxjs/toolkit/query'
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query'
 
 const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(noop)
@@ -383,6 +384,27 @@ You can only have one api per reducer path, this will lead to crashes in various
 If you have multiple apis, you *have* to specify the reducerPath option when using createApi!`,
     )
   })
+})
+
+test('warns when a baseQuery returns both data and a falsy error', async () => {
+  const api = createApi({
+    baseQuery: (() => ({ data: 'ok', error: '' })) as unknown as BaseQueryFn,
+    endpoints: (build) => ({
+      item: build.query<string, void>({ query: () => '' }),
+    }),
+  })
+  const store = configureStore({
+    reducer: { [api.reducerPath]: api.reducer },
+    middleware: (gdm) => gdm().concat(api.middleware),
+  })
+
+  const result = await store.dispatch(api.endpoints.item.initiate())
+
+  expect(result.isError).toBe(true)
+  expect(consoleErrorSpy).toHaveBeenCalledWith(
+    expect.stringContaining('containing both `error` and `result`'),
+    { data: 'ok', error: '' },
+  )
 })
 
 describe('`console.error` on unhandled errors during `initiate`', () => {

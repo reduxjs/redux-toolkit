@@ -116,7 +116,7 @@ dispatch(
 #### Example
 
 ```tsx no-transpile title="initiate query example"
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAppDispatch } from './store/hooks'
 import { api } from './services/api'
 
@@ -156,7 +156,7 @@ function App() {
     // Trigger a mutation
     // The `track` property can be set `false` in situations where we aren't
     // interested in the result of the mutation
-    dispatch(api.endpoints.addPost.initiate(newPost), { track: false })
+    dispatch(api.endpoints.addPost.initiate(newPost, { track: false }))
     // highlight-end
   }
 
@@ -266,7 +266,7 @@ Each call to `.select(someCacheKey)` returns a _new_ selector function instance.
 #### Example
 
 ```tsx no-transpile title="select query example"
-import { useState, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useAppDispatch, useAppSelector } from './store/hooks'
 import { api } from './services/api'
 
@@ -280,7 +280,7 @@ function App() {
     () => api.endpoints.getPost.select(postId),
     [postId],
   )
-  const { data, isLoading } = useAppSelector(selectPost)
+  const { data, isUninitialized, isLoading } = useAppSelector(selectPost)
   // highlight-end
 
   useEffect(() => {
@@ -291,11 +291,12 @@ function App() {
     return result.unsubscribe
   }, [dispatch, postId])
 
-  if (isLoading) return <div>Loading post...</div>
+  if (isUninitialized || isLoading) return <div>Loading post...</div>
+  if (!data) return <div>Could not load post.</div>
 
   return (
     <div>
-      <div>Initiate query example</div>
+      <div>Select query example</div>
       <div>Post name: {data.name}</div>
     </div>
   )

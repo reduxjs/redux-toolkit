@@ -44,6 +44,23 @@ const storeRef = setupApiStore(api, {
   ...actionsReducer,
 })
 
+it('forwards unrelated actions and returns the downstream result on first dispatch', () => {
+  const downstream: Middleware = () => (next) => (action) => {
+    const result = next(action)
+    return isAction(action) && action.type === 'other' ? 'forwarded' : result
+  }
+  const store = configureStore({
+    reducer: { api: api.reducer, ...actionsReducer },
+    middleware: (gdm) => gdm().concat(api.middleware, downstream),
+  })
+
+  expect(store.dispatch({ type: 'other' })).toBe('forwarded')
+  expect(store.getState().actions).toMatchSequence(
+    api.internalActions.middlewareRegistered.match,
+    (action: UnknownAction) => action.type === 'other',
+  )
+})
+
 it('invalidates the specified tags', async () => {
   await storeRef.store.dispatch(getBanana.initiate(1))
   expect(storeRef.store.getState().actions).toMatchSequence(
