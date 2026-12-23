@@ -1,0 +1,264 @@
+---
+id: suspense
+title: Suspense
+sidebar_label: Suspense
+hide_title: true
+description: 'RTK Query > Usage > Suspense: reading query data with useSuspenseQuery, or with query refs that start requests above the boundary'
+---
+
+&nbsp;
+
+# Suspense
+
+RTK Query supports [React Suspense](https://react.dev/reference/react/Suspense) in two ways. Both suspend until there is data, throw to the nearest error boundary if the first request fails, and re-render on refetches and cache updates. They differ in where the request starts:
+
+- **[`useSuspenseQuery`](#starting-and-reading-in-one-component)** starts the request and reads it in the same component. Use it when one component needs one query, and nothing above it knows what to load.
+- **[Query refs](#starting-above-the-boundary-with-query-refs)** split those steps. `useStartQuery` starts the request above the `<Suspense>` boundary, or `startQuery` starts it outside React, and `useReadQuery` reads it below the boundary. Use them when a parent component or a route loader knows what to load, or when a screen needs several queries at once.
+
+You can use both in the same app, and they share cache entries with each other and with `useQuery`.
+
+## Starting and reading in one component
+
+Each query endpoint has a `useSuspenseQuery` hook, along with a generated `useSuspense<Name>Query` hook:
+
+```tsx no-transpile title="src/features/posts/PostPage.tsx"
+import { Suspense } from 'react'
+import { api } from './api'
+
+function PostDetails({ id }: { id: number }) {
+  // highlight-next-line
+  const { data, isFetching } = api.useSuspenseGetPostQuery(id)
+  return (
+    <article style={{ opacity: isFetching ? 0.5 : 1 }}>
+      <h1>{data.title}</h1>
+    </article>
+  )
+}
+
+export function PostPage({ id }: { id: number }) {
+  return (
+    <Suspense fallback={<Spinner />}>
+      <PostDetails id={id} />
+    </Suspense>
+  )
+}
+```
+
+`data` is always defined, so there is no `isLoading` check. When `id` changes, the boundary shows its fallback again. Change `id` inside `startTransition` to keep showing the old post while the new one loads.
+
+This is the shortest way to use Suspense, but it has two limits that query refs avoid:
+
+- **Requests can run one after another.** A component stops rendering at its first `useSuspenseQuery` call that has no data. A second call in the same component, or a call in one of its children, only starts its request after the first one settles. Sibling components do start their requests together. To start several requests at once, call `useStartQuery` for each one above the boundary.
+- **A timer keeps the data until the component mounts.** A component that suspends has not mounted, so it can't subscribe to the cache entry. Until it mounts, the entry is only kept for [`retainFor`](#how-long-the-data-is-kept) seconds after the request settles (default `30`). If something else keeps the boundary suspended for longer than that, the entry may be removed, and the component then fetches again.
+
+Calling `useStartQuery` and `useReadQuery` in the same component has the same limits. The split only helps when the request starts above the boundary.
+
+## Starting above the boundary with query refs
+
+A query ref is an opaque object that points to one cache entry. You start the request in one place, pass the ref down, and read it in a component below the boundary:
+
+- `api.endpoints.getPost.useStartQuery(arg)` starts the request, subscribes to the cache entry, and returns `[queryRef, { refetch }]`. The component that calls it does not suspend and does not re-render when the data arrives.
+- `useReadQuery(queryRef)` reads the entry and suspends until there is data. It returns the same result as `useSuspenseQuery`.
+- `api.endpoints.getPost.startQuery(arg)` is a thunk that starts the request [outside React](#starting-a-query-outside-react) and returns a query ref.
+
+A parent can start several queries in one render, so their requests run in parallel. Once the parent mounts, its subscription keeps the data for as long as the readers need, instead of a timer.
+
+```tsx no-transpile title="src/features/posts/PostPage.tsx"
+import { Suspense } from 'react'
+import { useReadQuery } from '@reduxjs/toolkit/query/react'
+import type { TypedQueryRef } from '@reduxjs/toolkit/query/react'
+import { api, type Post } from './api'
+
+export function PostPage({ id }: { id: number }) {
+  // highlight-next-line
+  const [postRef] = api.endpoints.getPost.useStartQuery(id)
+
+  return (
+    <Suspense fallback={<Spinner />}>
+      <PostDetails postRef={postRef} />
+    </Suspense>
+  )
+}
+
+function PostDetails({ postRef }: { postRef: TypedQueryRef<Post, number> }) {
+  // highlight-next-line
+  const { data, isFetching } = useReadQuery(postRef)
+  return (
+    <article style={{ opacity: isFetching ? 0.5 : 1 }}>
+      <h1>{data.title}</h1>
+    </article>
+  )
+}
+```
+
+`TypedQueryRef<ResultType, QueryArg>` describes a ref without naming the API. `QueryRef<Definition>` is the full type, which you can get from `typeof api.endpoints.getPost.Types.QueryDefinition`.
+
+When `id` changes, `useStartQuery` returns a new ref and the reader suspends on it. As with `useSuspenseQuery`, change `id` inside `startTransition` to keep showing the old post while the new one loads.
+
+## Refetching
+
+Refetches don't suspend. The component keeps showing the cached data while one runs; check `isFetching` to show that it is in progress.
+
+Tag invalidation works as usual, and `pollingInterval`, `refetchOnFocus`, `refetchOnReconnect`, and `refetchOnMountOrArgChange` are options of `useSuspenseQuery` and `useStartQuery`. `useReadQuery` takes no options, because the component that starts the query controls how it refetches.
+
+All three hooks return `refetch`. `useStartQuery` returns it next to the ref, so the component above the boundary can have the refresh button.
+
+## Errors
+
+If the request fails and the entry has no data, `useSuspenseQuery` and `useReadQuery` throw the error to the nearest error boundary. The error is the serialized RTK Query error (for example `{ status: 404, data: ... }` from `fetchBaseQuery`), not an `Error` instance.
+
+Resetting the boundary alone renders the component again, which throws the same error again. Dispatch `api.util.resetQueryError(endpointName, arg)` in the reset handler to start a new request. It only refetches entries that failed, so it does nothing if the data has loaded since.
+
+```tsx no-transpile
+import { ErrorBoundary } from 'react-error-boundary'
+import { useAppDispatch } from './hooks'
+
+function PostPage({ id }: { id: number }) {
+  // A dispatch typed with the store's `AppDispatch`, so it accepts thunks
+  const dispatch = useAppDispatch()
+  const [postRef] = api.endpoints.getPost.useStartQuery(id)
+
+  return (
+    <ErrorBoundary
+      // highlight-next-line
+      onReset={() => dispatch(api.util.resetQueryError('getPost', id))}
+      fallbackRender={({ resetErrorBoundary }) => (
+        <button onClick={resetErrorBoundary}>Try again</button>
+      )}
+    >
+      <Suspense fallback={<Spinner />}>
+        <PostDetails postRef={postRef} />
+      </Suspense>
+    </ErrorBoundary>
+  )
+}
+```
+
+If the error boundary sits _above_ the component that calls `useStartQuery`, resetting the boundary remounts that component, and it retries on its own. `useSuspenseQuery` does not retry while the failed entry is in the cache, so it needs `resetQueryError` wherever the boundary is.
+
+A failed refetch of an entry that already has data does not throw. The component keeps the data, and `isError` and `error` describe the failed refetch.
+
+## Starting a query outside React
+
+`startQuery` starts the request without a component. Dispatch it where you know the data will be needed, and pass the ref to the component that reads it:
+
+```ts no-transpile title="src/routes/post.ts"
+export const loader = ({ params }: LoaderFunctionArgs) => ({
+  postRef: store.dispatch(api.endpoints.getPost.startQuery(Number(params.id))),
+})
+```
+
+```tsx no-transpile
+function PostRoute() {
+  const { postRef } = useLoaderData() as ReturnType<typeof loader>
+  return (
+    <Suspense fallback={<Spinner />}>
+      <PostDetails postRef={postRef} />
+    </Suspense>
+  )
+}
+```
+
+Starting the same arg twice starts one request.
+
+### Serializing refs
+
+A query ref is plain data: the API's `reducerPath`, the endpoint name, and the query arg. It holds no functions, so a framework can serialize it, for example when a loader that ran on the server returns a ref to the client. This works as long as the query arg is serializable.
+
+`useReadQuery` finds the API through the Redux store it renders with, so the store on the client needs the same API at the same `reducerPath`. Serializing the ref does not send the data. If the client store has no entry for the ref, the reader starts the request again on the client.
+
+## Query refs vs prefetching
+
+[Prefetching](./prefetching.mdx) and `startQuery` both start a request before a component needs the data. They differ in who reads it:
+
+- `api.util.prefetch` and `usePrefetch` warm the cache for whoever asks next. They return a promise, and any `useQuery` call with the same arg reads the result. Nothing waits on a prefetch, and the entry gets the normal `keepUnusedDataFor` lifetime.
+- `startQuery` and `useStartQuery` return a query ref for a specific reader. The entry is kept for at least `retainFor` seconds so that reader has time to subscribe, and the reader gets its loading and error states through Suspense and error boundaries.
+
+Use prefetching when no component will suspend on the data, or to warm the cache before a component that calls `useSuspenseQuery` renders. Use a query ref when you can pass the ref to the component that reads it.
+
+`initiate` is the lower-level thunk both are built on. It subscribes to the entry and returns a promise for the result; `startQuery` does not subscribe and returns a ref instead.
+
+## How long the data is kept
+
+Suspense entries follow the usual [cache lifetime](./cache-behavior.mdx) rules, with one addition: a request started by `useSuspenseQuery`, `useStartQuery`, or `startQuery` keeps the entry for at least `retainFor` seconds after it settles (default `30`, minimum `1`) when nothing subscribes to it. If `keepUnusedDataFor` is longer, the entry is kept for that long instead.
+
+- While a component that called `useSuspenseQuery`, `useStartQuery`, or `useReadQuery` is mounted, its subscription keeps the entry.
+- A query ref does not hold the entry by itself. Storing a ref somewhere does not keep its data.
+- If something else keeps a `useSuspenseQuery` component suspended for longer than both `retainFor` and `keepUnusedDataFor`, the entry is removed, and the component fetches again.
+- If a ref is never read (the route was abandoned, or React discarded the render), the entry is removed once both `retainFor` and `keepUnusedDataFor` have run out, counted from when the request settles.
+- If a ref is read after its entry was removed, `useReadQuery` starts a new request and suspends.
+
+```ts no-transpile
+// Keep the entry for 2 minutes if no component reads it
+store.dispatch(api.endpoints.getPost.startQuery(id, { retainFor: 120 }))
+
+api.endpoints.getPost.useStartQuery(id, { retainFor: 120 })
+api.useSuspenseGetPostQuery(id, { retainFor: 120 })
+```
+
+## Infinite queries
+
+Infinite query endpoints have `useSuspenseInfiniteQuery` and a generated `useSuspense<Name>InfiniteQuery` hook. For query refs, they have `useStartInfiniteQuery` and `startQuery`, and the same `useReadQuery` reads their refs. All of them except `useReadQuery` take an `initialPageParam` option.
+
+```tsx no-transpile
+import type { TypedInfiniteQueryRef } from '@reduxjs/toolkit/query/react'
+
+function Feed({ topic }: { topic: string }) {
+  const [feedRef] = api.endpoints.getFeed.useStartInfiniteQuery(topic)
+  return (
+    <Suspense fallback={<Spinner />}>
+      <FeedPages feedRef={feedRef} />
+    </Suspense>
+  )
+}
+
+function FeedPages({
+  feedRef,
+}: {
+  feedRef: TypedInfiniteQueryRef<Item[], string, number>
+}) {
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage } =
+    useReadQuery(feedRef)
+  return (
+    <>
+      {data.pages.flat().map((item) => (
+        <FeedItem key={item.id} item={item} />
+      ))}
+      {hasNextPage && (
+        <button onClick={() => fetchNextPage()} disabled={isFetchingNextPage}>
+          More
+        </button>
+      )}
+    </>
+  )
+}
+```
+
+Only the first page suspends. `fetchNextPage` and `fetchPreviousPage` keep the loaded pages on screen and set `isFetchingNextPage` or `isFetchingPreviousPage`. A failed page fetch does not throw; check `isFetchNextPageError` or `isFetchPreviousPageError`. The component that called `useStartInfiniteQuery` gets `fetchNextPage` and `fetchPreviousPage` as well.
+
+## Skipping
+
+Pass `skipToken` as the arg to skip a query. The Suspense hooks have no `skip` option.
+
+`useSuspenseQuery` does not suspend when it is skipped, so `data` may be `undefined` and needs a check.
+
+`useStartQuery` returns `undefined` instead of a ref, so render the reader only when the ref exists:
+
+```tsx no-transpile
+const [postRef] = api.endpoints.getPost.useStartQuery(id ?? skipToken)
+
+return postRef ? (
+  <Suspense fallback={<Spinner />}>
+    <PostDetails postRef={postRef} />
+  </Suspense>
+) : null
+```
+
+## Notes
+
+- Use the `autoBatchEnhancer` (included by default in `configureStore`). Without it, starting a request during render dispatches an action that notifies subscribers in the middle of rendering.
+- `useSuspenseQuery` and `useStartQuery` always start their requests during render. The `unstable__sideEffectsInRender` option of `reactHooksModule` does not change that.
+- A `useReadQuery` component reads one endpoint for its whole life. To pass it a ref for a different endpoint, give it a `key` that changes with the endpoint.
+- If two APIs share a `reducerPath` but use different React-Redux contexts (through the `hooks` option of `reactHooksModule`), `useReadQuery` can't tell which store to read and throws. Give each API its own `reducerPath`.
+- With React 19, the hooks suspend through `use()`. With React 18, they throw the request's promise.
+- `useReadQuery` and `useSuspenseQuery` do not support `selectFromResult` yet.

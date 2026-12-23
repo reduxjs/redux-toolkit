@@ -167,6 +167,7 @@ const sidebars = {
                 'rtk-query/usage/error-handling',
                 'rtk-query/usage/pagination',
                 'rtk-query/usage/prefetching',
+                'rtk-query/usage/suspense',
                 'rtk-query/usage/polling',
                 'rtk-query/usage/customizing-queries',
                 'rtk-query/usage/migrating-to-rtk-query',
