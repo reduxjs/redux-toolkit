@@ -19,6 +19,10 @@ build/
 .rts2*
 coverage/
 
+# Stryker mutation testing output
+.stryker-tmp/
+packages/toolkit/reports/
+
 typesversions
 .cache
 # Nothing in this repo uses Yarn any more. These stay so a stray local `yarn`
