@@ -276,10 +276,9 @@ function getMultipartFormDataMediaType(body: OpenAPIV3.RequestBodyObject): OpenA
  * the generated query function has to build a `FormData` rather than
  * passing the argument object through to be JSON-stringified.
  *
- * This only applies when the body does not also offer the default JSON
- * content type or the any-type wildcard. A structured JSON suffix such as
- * `application/problem+json` is not enough because the default runtime path
- * would still label the bytes as `application/json`.
+ * This only applies when the body does not also offer a JSON content type
+ * (`application/json` or a `+json` suffix) or the any-type wildcard, so
+ * operations that could already be sent as JSON keep doing so.
  *
  * @param body - The resolved request body to inspect.
  * @returns `true` when the body has to be encoded as `multipart/form-data`.
@@ -288,10 +287,10 @@ function getMultipartFormDataMediaType(body: OpenAPIV3.RequestBodyObject): OpenA
  */
 function usesMultipartFormData(body: OpenAPIV3.RequestBodyObject): boolean {
   if (!getMultipartFormDataMediaType(body)) return false;
-  const contentTypes = Object.keys(body.content ?? {});
-  return !contentTypes.some(
-    (contentType) => contentType === '*/*' || contentType.split(';', 1)[0].trim().toLowerCase() === 'application/json'
-  );
+  return !Object.keys(body.content ?? {}).some((contentType) => {
+    const mediaType = contentType.split(';', 1)[0].trim().toLowerCase();
+    return mediaType === '*/*' || mediaType === 'application/json' || mediaType.endsWith('+json');
+  });
 }
 
 /**
@@ -346,9 +345,10 @@ function getMultipartContentTypeExpression(
  * cannot represent those case-sensitive values exactly. Object values support
  * only JSON encodings because there is no generic standard serialization for
  * other object media types; unsupported object encodings fail loudly instead
- * of being mislabeled. Wildcard values and commas outside quoted parameters mean the
- * value is not a single concrete type, so they are not applied. `undefined`
- * values are skipped so absent optional properties produce no part.
+ * of being mislabeled. Text is always encoded as UTF-8, so a different declared
+ * charset is rejected when the bytes would differ. From a comma separated list
+ * the first type that fits the value is used, and wildcards are not applied.
+ * `undefined` values are skipped so absent optional properties produce no part.
  *
  * @returns The variable statement declaring the helper.
  *
@@ -362,78 +362,81 @@ function generateAppendToFormDataHelper(): ts.VariableStatement {
   contentType?: string,
 ) => {
   const isBlob = (part: unknown): part is globalThis.Blob =>
-    part instanceof Blob ||
+    part instanceof globalThis.Blob ||
     Object.prototype.toString.call(part) === "[object Blob]" ||
     Object.prototype.toString.call(part) === "[object File]";
-  const hasUnquotedComma = (value: string) => {
+  const splitUnquoted = (value: string, separator: string) => {
+    const parts = [""];
     let inQuotes = false;
-    let escaped = false;
     for (let index = 0; index < value.length; index += 1) {
-      const code = value.charCodeAt(index);
-      if (escaped) {
-        escaped = false;
-      } else if (code === 92 && inQuotes) {
-        escaped = true;
-      } else if (code === 34) {
-        inQuotes = !inQuotes;
-      } else if (code === 44 && !inQuotes) {
-        return true;
-      }
-    }
-    return false;
-  };
-  const hasUpperCaseParameterValue = (value: string) => {
-    const firstParameterIndex = value.indexOf(";");
-    if (firstParameterIndex === -1) return false;
-    let inQuotes = false;
-    let escaped = false;
-    let inParameterValue = false;
-    for (let index = firstParameterIndex + 1; index < value.length; index += 1) {
-      const code = value.charCodeAt(index);
-      if (!inParameterValue) {
-        if (code === 61) {
-          inParameterValue = true;
-          inQuotes = false;
-          escaped = false;
-        }
+      const char = value[index];
+      if (char === separator && !inQuotes) {
+        parts.push("");
         continue;
       }
-      if (code >= 65 && code <= 90) {
-        return true;
-      }
-      if (escaped) {
-        escaped = false;
-      } else if (code === 92 && inQuotes) {
-        escaped = true;
-      } else if (code === 34) {
+      parts[parts.length - 1] += char;
+      if (char === "\\\\" && inQuotes) {
+        index += 1;
+        parts[parts.length - 1] += value[index] ?? "";
+      } else if (char === '"') {
         inQuotes = !inQuotes;
-      } else if (code === 59 && !inQuotes) {
-        inParameterValue = false;
       }
     }
-    return false;
+    return parts.map((part) => part.trim());
   };
-  const explicitType = contentType?.trim();
-  const isSingleType = explicitType !== undefined && !hasUnquotedComma(explicitType);
-  const mediaType = isSingleType ? explicitType.split(";", 1)[0].trim().toLowerCase() : undefined;
-  const isConcrete = mediaType !== undefined && mediaType.length > 0 && !mediaType.includes("*");
-  const subtype = mediaType?.slice(mediaType.indexOf("/") + 1);
-  const isJson = isConcrete && (subtype === "json" || subtype?.endsWith("+json") === true);
-  const wireContentType = isConcrete ? explicitType : undefined;
-
-  for (const item of Array.isArray(value) ? value : [value]) {
-    if (item === undefined) continue;
-    if (wireContentType !== undefined && hasUpperCaseParameterValue(wireContentType)) {
+  const mediaTypeOf = (type: string) => type.split(";", 1)[0].trim().toLowerCase();
+  const isJsonType = (type: string) => /[/+]json$/.test(mediaTypeOf(type));
+  const parametersOf = (type: string) =>
+    splitUnquoted(type, ";")
+      .slice(1)
+      .map((parameter) => {
+        const separator = parameter.indexOf("=");
+        return [
+          parameter.slice(0, separator).trim().toLowerCase(),
+          parameter.slice(separator + 1).trim(),
+        ];
+      });
+  const assertExactType = (type: string) => {
+    if (parametersOf(type).some(([name, value]) => name !== "charset" && /[A-Z]/.test(value))) {
       throw new TypeError(
         "Cannot serialize multipart content type " +
-          wireContentType +
+          type +
           " exactly because standard Blob lowercases parameter values",
       );
     }
+  };
+  const textBlob = (text: string, type: string) => {
+    const charset = parametersOf(type)
+      .find(([name]) => name === "charset")?.[1]
+      .replace(/"/g, "")
+      .toLowerCase();
+    const isUtf8 = charset === undefined || charset === "utf-8" || charset === "utf8";
+    if (!isUtf8 && (/[^ -~\\t\\r\\n]/.test(text) || /^utf-?(16|32)/.test(charset))) {
+      throw new TypeError(
+        "Cannot serialize multipart text as " + type + " because standard Blob always encodes text as UTF-8",
+      );
+    }
+    return new globalThis.Blob([text], { type });
+  };
+  const listedTypes = splitUnquoted(contentType ?? "", ",");
+  const concreteTypes = listedTypes.filter((type) => {
+    const mediaType = mediaTypeOf(type);
+    return mediaType.length > 0 && !mediaType.includes("*");
+  });
+  const singleType = listedTypes.length === 1 ? concreteTypes[0] : undefined;
+  const scalarType =
+    singleType ??
+    // an untyped string part already is text/plain
+    (concreteTypes.some((type) => mediaTypeOf(type) === "text/plain") ? undefined : concreteTypes[0]);
+  const objectType = concreteTypes.find(isJsonType) ?? concreteTypes[0] ?? "application/json";
+
+  for (const item of Array.isArray(value) ? value : [value]) {
+    if (item === undefined) continue;
     if (isBlob(item)) {
-      if (wireContentType !== undefined && item.type !== wireContentType) {
+      if (singleType !== undefined && item.type !== singleType) {
+        assertExactType(singleType);
         const name = (item as { name?: unknown }).name;
-        const encodedBlob = new Blob([item], { type: wireContentType });
+        const encodedBlob = new globalThis.Blob([item], { type: singleType });
         if (typeof name === "string") {
           formData.append(key, encodedBlob, name);
         } else {
@@ -445,26 +448,24 @@ function generateAppendToFormDataHelper(): ts.VariableStatement {
       continue;
     }
     if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
-      const serializedScalar = isJson ? JSON.stringify(item) : String(item);
-      if (wireContentType !== undefined) {
-        formData.append(key, new Blob([serializedScalar], { type: wireContentType }));
+      if (scalarType !== undefined) {
+        assertExactType(scalarType);
+        formData.append(key, textBlob(isJsonType(scalarType) ? JSON.stringify(item) : String(item), scalarType));
       } else {
-        formData.append(key, serializedScalar);
+        formData.append(key, String(item));
       }
       continue;
     }
 
-    if (wireContentType !== undefined && !isJson) {
+    if (!isJsonType(objectType)) {
       throw new TypeError(
         "Cannot serialize an object multipart part as " +
-          wireContentType +
+          objectType +
           "; only JSON object encodings are supported",
       );
     }
-    const serialized = new Blob([JSON.stringify(item)], {
-      type: wireContentType ?? "application/json",
-    });
-    formData.append(key, serialized);
+    assertExactType(objectType);
+    formData.append(key, textBlob(JSON.stringify(item), objectType));
   }
 };`;
 
@@ -1399,7 +1400,11 @@ export async function generateApi(
         false
       );
 
-    const newFormData = factory.createNewExpression(factory.createIdentifier('FormData'), undefined, []);
+    const newFormData = factory.createNewExpression(
+      factory.createPropertyAccessExpression(factory.createIdentifier('globalThis'), 'FormData'),
+      undefined,
+      []
+    );
     const formDataDeclaration = factory.createVariableStatement(
       undefined,
       factory.createVariableDeclarationList(
