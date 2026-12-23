@@ -411,7 +411,7 @@ function generateAppendToFormDataHelper(): ts.VariableStatement {
       .replace(/"/g, "")
       .toLowerCase();
     const isUtf8 = charset === undefined || charset === "utf-8" || charset === "utf8";
-    if (!isUtf8 && (/[^ -~\\t\\r\\n]/.test(text) || /^utf-?(16|32)/.test(charset))) {
+    if (!isUtf8 && (/[^ -~\\t\\r\\n]/.test(text) || !/^(us-ascii|iso-8859-\\d+|windows-125\\d)$/.test(charset))) {
       throw new TypeError(
         "Cannot serialize multipart text as " + type + " because standard Blob always encodes text as UTF-8",
       );

@@ -328,6 +328,9 @@ test('an optional multipart body builds FormData only when it is present', async
   const request = createDocument.query({ body: { document: new Blob(['hello']) } });
   expect(created).toBe(1);
   expect(Array.from(request.body!.entries())).toHaveLength(1);
+  const document = request.body!.get('document');
+  expect(document).toBeInstanceOf(Blob);
+  await expect((document as Blob).text()).resolves.toBe('hello');
 });
 
 test('multipart output compiles and runs when enums are named FormData and Blob', async () => {
@@ -359,9 +362,9 @@ test('charset names are case-insensitive and other charsets are not mislabeled',
   for (const type of ['text/plain; charset=iso-8859-1', 'text/plain; charset=us-ascii']) {
     expect(() => appendToFormData(formData, 'latin', 'h\u00e9llo', type)).toThrow(/always encodes text as UTF-8/);
   }
-  expect(() => appendToFormData(formData, 'latin', 'hello', 'text/plain; charset=utf-16')).toThrow(
-    /always encodes text as UTF-8/
-  );
+  for (const type of ['text/plain; charset=utf-16', 'text/plain; charset=IBM037']) {
+    expect(() => appendToFormData(formData, 'latin', 'hello', type)).toThrow(/always encodes text as UTF-8/);
+  }
 
   expect((formData.get('upper') as Blob).type).toBe('text/html; charset=utf-8');
   await expect((formData.get('upper') as Blob).text()).resolves.toBe('h\u00e9llo');
