@@ -46,6 +46,10 @@ const defaultValidateStatus = (response: Response) =>
 const defaultIsJsonContentType = (headers: Headers) =>
   /*applicat*/ /ion\/(vnd\.api\+)?json/i.test(headers.get('content-type') || '')
 
+// `+json` types such as `application/problem+json` hold JSON (RFC 6839)
+const hasJsonSuffix = (headers: Headers) =>
+  /\+json\s*(;|$)/i.test(headers.get('content-type') || '')
+
 const isTimeoutError = (error: unknown) =>
   (error instanceof Error ||
     (typeof DOMException !== 'undefined' && error instanceof DOMException)) &&
@@ -227,15 +231,22 @@ export function fetchBaseQuery({
   fetchFn = defaultFetchFn,
   paramsSerializer,
   jsonContentType = 'application/json',
-  isJsonContentType = (headers) =>
-    defaultIsJsonContentType(headers) ||
-    headers.get('content-type') === jsonContentType,
+  isJsonContentType: customIsJsonContentType,
   jsonReplacer,
   timeout: defaultTimeout,
   responseHandler: globalResponseHandler,
   validateStatus: globalValidateStatus,
   ...baseFetchOptions
 }: FetchBaseQueryArgs = {}): FetchBaseQueryFn {
+  const isJsonContentType =
+    customIsJsonContentType ??
+    ((headers: Headers) =>
+      defaultIsJsonContentType(headers) ||
+      headers.get('content-type') === jsonContentType)
+  const isJsonResponse =
+    customIsJsonContentType ??
+    ((headers: Headers) => isJsonContentType(headers) || hasJsonSuffix(headers))
+
   if (typeof fetch === 'undefined' && fetchFn === defaultFetchFn) {
     console.warn(
       'Warning: `fetch` is not available. Please supply a custom `fetchFn` property to use `fetchBaseQuery` on SSR environments.',
@@ -416,7 +427,7 @@ export function fetchBaseQuery({
     }
 
     if (responseHandler === 'content-type') {
-      responseHandler = isJsonContentType(response.headers) ? 'json' : 'text'
+      responseHandler = isJsonResponse(response.headers) ? 'json' : 'text'
     }
 
     if (responseHandler === 'json') {

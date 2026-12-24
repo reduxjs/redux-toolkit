@@ -325,7 +325,7 @@ type ResponseHandler =
   'content-type' | 'json' | 'text' | ((response: Response) => Promise<any>)
 ```
 
-The `"json"` and `"text"` values instruct `fetchBaseQuery` to the corresponding fetch response methods for reading the body. `content-type` will check the header field to first determine if this appears to be JSON, and then use one of those two methods. The callback allows you to process the body yourself.
+The `"json"` and `"text"` values instruct `fetchBaseQuery` to the corresponding fetch response methods for reading the body. `content-type` will check the header field to first determine if this appears to be JSON, and then use one of those two methods. Types with a `+json` suffix, such as `application/problem+json`, count as JSON unless you pass your own `isJsonContentType`. The callback allows you to process the body yourself.
 
 ```ts title="Parse a Response as text"
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query'

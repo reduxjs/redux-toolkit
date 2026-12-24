@@ -276,6 +276,56 @@ describe('fetchBaseQuery', () => {
       expect(res.data).toEqual(`this is not json!`)
     })
 
+    it.each([
+      'application/problem+json',
+      'application/problem+json; charset=utf-8',
+      'application/hal+json',
+    ])(
+      'server error: parses a %s body as json ("content-type" responseHandler)',
+      async (contentType) => {
+        server.use(
+          http.get(
+            'https://example.com/error',
+            () =>
+              new HttpResponse('{"title":"Invalid"}', {
+                status: 400,
+                headers: { 'content-type': contentType },
+              }),
+            { once: true },
+          ),
+        )
+
+        const res = await baseQuery(
+          { url: '/error', responseHandler: 'content-type' },
+          commonBaseQueryApi,
+          {},
+        )
+
+        expect(res.error).toEqual({ status: 400, data: { title: 'Invalid' } })
+      },
+    )
+
+    it('leaves a +json response as text when a custom isJsonContentType rejects it', async () => {
+      server.use(
+        http.get(
+          'https://example.com/success',
+          () =>
+            new HttpResponse('{"title":"Invalid"}', {
+              headers: { 'content-type': 'application/problem+json' },
+            }),
+          { once: true },
+        ),
+      )
+
+      const res = await fetchBaseQuery({
+        baseUrl,
+        responseHandler: 'content-type',
+        isJsonContentType: () => false,
+      })('/success', commonBaseQueryApi, {})
+
+      expect(res.data).toBe('{"title":"Invalid"}')
+    })
+
     it('success: parse json without error ("content-type" responseHandler)', async () => {
       server.use(
         http.get(
