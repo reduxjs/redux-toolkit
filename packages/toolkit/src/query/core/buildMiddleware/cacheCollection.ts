@@ -66,8 +66,12 @@ export const buildCacheCollectionHandler: InternalHandlerBuilder = ({
   selectors: { selectQueryEntry, selectConfig },
   mwApi,
 }) => {
-  const { removeQueryResult, unsubscribeQueryResult, cacheEntriesUpserted } =
-    api.internalActions
+  const {
+    removeQueryResult,
+    unsubscribeQueryResult,
+    cacheEntriesUpserted,
+    queriesHydrated,
+  } = api.internalActions
 
   // A `condition`-based rejection means the query bailed out before it ever ran
   // (e.g. `initiate(arg, { subscribe: false })` served fresh cached data). Nothing
@@ -111,6 +115,23 @@ export const buildCacheCollectionHandler: InternalHandlerBuilder = ({
           handleUnsubscribeMany([queryCacheKey], mwApi, config)
         }
       }
+    }
+
+    if (queriesHydrated.match(action)) {
+      const queryCacheKeys = action.payload.map(
+        (entry) => entry.queryDescription.queryCacheKey,
+      )
+      const idleKeys: typeof queryCacheKeys = []
+      for (const queryCacheKey of queryCacheKeys) {
+        retainRecord(runtime, queryCacheKey, action.meta.retainFor)
+        if (runtime.queries.get(queryCacheKey)?.request) {
+          // The running request arms the timer when it settles
+          clearRemovalTimer(runtime, queryCacheKey)
+        } else {
+          idleKeys.push(queryCacheKey)
+        }
+      }
+      handleUnsubscribeMany(idleKeys, mwApi, config)
     }
 
     if (canTriggerUnsubscribe(action)) {
