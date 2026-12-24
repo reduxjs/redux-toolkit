@@ -299,11 +299,9 @@ describe.each([
       await t.renderAsync(
         <Boundaries
           onReset={() =>
-            t.store.dispatch(
-              endpointName === 'getItem'
-                ? t.api.util.resetQueryError('getItem', 'a')
-                : t.api.util.resetQueryError('getFeed', 'a'),
-            )
+            endpointName === 'getItem'
+              ? t.store.dispatch(t.api.util.resetQueryError('getItem', 'a'))
+              : t.store.dispatch(t.api.util.resetQueryError('getFeed', 'a'))
           }
         >
           {endpointName === 'getItem' ? <ItemPage /> : <FeedPage />}
