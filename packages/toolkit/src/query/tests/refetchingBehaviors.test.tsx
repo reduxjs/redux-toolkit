@@ -1,5 +1,12 @@
 import { createApi, setupListeners } from '@reduxjs/toolkit/query/react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import { delay } from 'msw'
 import { setupApiStore } from '../../tests/utils/helpers'
 
@@ -488,6 +495,72 @@ describe('focus and subscription bookkeeping', () => {
     } finally {
       onLineSpy.mockRestore()
       visibilitySpy.mockRestore()
+    }
+  })
+
+  test('resetApiState keeps the current focused and online values', () => {
+    const { api, store } = makeFocusApi()
+    const getConfig = () => store.getState().api.config
+
+    store.dispatch(api.internalActions.onFocusLost())
+    store.dispatch(api.internalActions.onOffline())
+    store.dispatch(api.util.resetApiState())
+    expect(getConfig()).toMatchObject({ focused: false, online: false })
+
+    store.dispatch(api.internalActions.onFocus())
+    store.dispatch(api.internalActions.onOnline())
+    store.dispatch(api.util.resetApiState())
+    expect(getConfig()).toMatchObject({ focused: true, online: true })
+  })
+
+  test('skipPollingIfUnfocused keeps polling after resetApiState in a tab that was opened in the background', async () => {
+    vi.useFakeTimers()
+    const visibilitySpy = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('hidden')
+    let removeListeners = () => {}
+
+    try {
+      const baseQuery = vi.fn(async (arg: string) => ({ data: arg }))
+      const api = createApi({
+        baseQuery,
+        endpoints: (build) => ({
+          getThing: build.query<string, string>({ query: (arg) => arg }),
+        }),
+      })
+      const { store, wrapper } = setupApiStore(api, undefined, {
+        withoutTestLifecycles: true,
+      })
+      removeListeners = setupListeners(store.dispatch)
+
+      // The user switches to the tab
+      visibilitySpy.mockReturnValue('visible')
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }))
+
+      const { unmount } = renderHook(
+        () =>
+          api.endpoints.getThing.useQuery('a', {
+            pollingInterval: 1000,
+            skipPollingIfUnfocused: true,
+          }),
+        { wrapper },
+      )
+      await act(() => vi.advanceTimersByTimeAsync(1500))
+      expect(baseQuery).toHaveBeenCalledTimes(2)
+
+      baseQuery.mockClear()
+      act(() => void store.dispatch(api.util.resetApiState()))
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(baseQuery).toHaveBeenCalledTimes(1)
+
+      await act(() => vi.advanceTimersByTimeAsync(2500))
+      expect(baseQuery).toHaveBeenCalledTimes(3)
+
+      unmount()
+    } finally {
+      removeListeners()
+      visibilitySpy.mockRestore()
+      vi.useRealTimers()
     }
   })
 
