@@ -293,12 +293,7 @@ export type ApiUtil<
   resetQueryError<EndpointName extends AllQueryKeys<Definitions>>(
     endpointName: EndpointName,
     arg: QueryArgFromAnyQueryDefinition<Definitions, EndpointName>,
-  ): ThunkWithReturnValue<
-    | QueryActionCreatorResult<Definitions[EndpointName] & { type: 'query' }>
-    | InfiniteQueryActionCreatorResult<
-        Definitions[EndpointName] & { type: 'infinitequery' }
-      >
-  >
+  ): ThunkWithReturnValue<RunningQueryResult<Definitions[EndpointName]>>
 
   /**
    * A thunk that (if dispatched) will return all running queries.

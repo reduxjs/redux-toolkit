@@ -3,7 +3,7 @@ on:
   pull_request:
     branches:
       - master
-      - 'feature/infinite-query-integration'
+      - v2.18-integration
 permissions:
   pull-requests: write
 jobs:
