@@ -75,6 +75,10 @@ type Api = {
       endpointName: EndpointName,
     ) => Array<QueryCacheEntry>
     selectAllQueryEntries: (state: FullState) => Array<QueryCacheEntry>
+    resetQueryError(
+      endpointName: EndpointName,
+      arg: QueryArg,
+    ): ThunkWithReturnValue<QueryActionCreatorResult>
     resetApiState: ActionCreator<ResetAction>
     getRunningQueryThunk(
       endpointName: EndpointName,

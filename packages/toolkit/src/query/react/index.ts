@@ -50,5 +50,23 @@ export type {
   UseInfiniteQueryStateDefaultResult,
   UseQueryStateDefaultResult,
 } from './buildHooks'
+export type {
+  UseReadInfiniteQueryResult,
+  UseReadQuery,
+  UseReadQueryResult,
+  UseStartInfiniteQuery,
+  UseStartInfiniteQueryOptions,
+  UseStartInfiniteQueryResult,
+  UseStartQuery,
+  UseStartQueryOptions,
+  UseStartQueryResult,
+  UseSuspenseInfiniteQuery,
+  UseSuspenseInfiniteQueryOptions,
+  UseSuspenseQuery,
+  UseSuspenseQueryOptions,
+  TypedUseSuspenseInfiniteQuery,
+  TypedUseSuspenseQuery,
+} from './queryRefHooks'
+export { SuspenseResolvedWithoutDataError, useReadQuery } from './queryRefHooks'
 export { UNINITIALIZED_VALUE } from './constants'
 export { createApi, reactHooksModule, reactHooksModuleName }

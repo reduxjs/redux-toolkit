@@ -603,6 +603,37 @@ const pendingCount = entries.filter(
 ).length
 ```
 
+### `resetQueryError`
+
+#### Signature
+
+```ts no-transpile
+const resetQueryError = (endpointName: string, arg: any) =>
+  ThunkWithReturnValue<
+    QueryActionCreatorResult | InfiniteQueryActionCreatorResult
+  >
+```
+
+#### Parameters
+
+- `endpointName`: the name of a query or infinite query endpoint
+- `arg`: the query argument of the cache entry
+
+#### Description
+
+A Redux thunk action creator that refetches one cache entry if its last request failed. If the entry already has a result or a running request, it does not start another one.
+
+Dispatch it from an error boundary's reset handler when using the [Suspense hooks](./hooks.mdx#suspense-hooks). Without it, the component renders again, finds the same failed entry, and throws the same error. It does not add a subscription.
+
+#### Example
+
+```tsx no-transpile
+<ErrorBoundary
+  onReset={() => dispatch(api.util.resetQueryError('getPost', id))}
+  fallbackRender={renderError}
+>
+```
+
 ### `resetApiState`
 
 #### Signature
@@ -713,6 +744,6 @@ Thunks that (if dispatched) return a single running query (or mutation) for a gi
 endpoint name + argument (or requestId/fixedCacheKey) combination, if it is currently running.
 If it is not currently running, the function returns `undefined`.
 
-These thunks are primarily added to add experimental support for suspense in the future.
+RTK Query has built-in [Suspense hooks](./hooks.mdx#suspense-hooks), so most apps don't need these thunks for Suspense.
 They enable writing custom hooks that look up if RTK Query has already got a running query/mutation
 for a certain endpoint/argument combination, and retrieving that to `throw` it as a promise.

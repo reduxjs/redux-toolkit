@@ -55,6 +55,15 @@ export type {
   SchemaFailureInfo,
   SchemaType,
 } from './endpointDefinitions'
+export type {
+  DehydratedState,
+  DehydratedStateFromApi,
+  DehydratedQueryEntry,
+  DehydratedQueryResult,
+  DehydrateCandidate,
+  DehydrateOptions,
+  HydrateOptions,
+} from './core/buildHydration'
 export { fetchBaseQuery } from './fetchBaseQuery'
 export type {
   FetchBaseQueryArgs,
@@ -107,6 +116,14 @@ export type {
   CoreModule,
   PrefetchOptions,
 } from './core/module'
+export type {
+  InfiniteQueryRef,
+  QueryRef,
+  StartInfiniteQueryOptions,
+  StartQueryOptions,
+  TypedInfiniteQueryRef,
+  TypedQueryRef,
+} from './core/queryRef'
 export { defaultSerializeQueryArgs } from './defaultSerializeQueryArgs'
 export type { SerializeQueryArgs } from './defaultSerializeQueryArgs'
 
