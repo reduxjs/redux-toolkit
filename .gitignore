@@ -4,8 +4,8 @@ node_modules
 # Dist and query are both build output folders
 dist*/
 # But don't ignore the RTK Query source
-lib
-es
+/lib
+/es
 
 .yalc
 yalc.lock
@@ -18,6 +18,10 @@ temp/
 build/
 .rts2*
 coverage/
+
+# Stryker mutation testing output
+.stryker-tmp/
+packages/toolkit/reports/
 
 typesversions
 .cache
