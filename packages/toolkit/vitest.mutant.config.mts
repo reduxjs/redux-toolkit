@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { mergeConfig } from 'vitest/config'
-import base from './vitest.config.mts'
+import base from './vitest.config.mjs'
 
 // Applies one mutant from a Stryker JSON report in memory:
 //   MUTANT=cacheCollection:5 vitest run --config vitest.mutant.config.mts <test>

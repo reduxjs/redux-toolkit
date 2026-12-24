@@ -2,19 +2,16 @@ import { generateEndpoints } from '@rtk-query/codegen-openapi';
 import fs from 'node:fs/promises';
 import path, { resolve } from 'node:path';
 import { rimraf } from 'rimraf';
-import { isDir, removeTempDir } from './cli.test';
 
 const tmpDir = path.resolve(__dirname, 'tmp');
 
 beforeAll(async () => {
-  if (!(await isDir(tmpDir))) {
-    await fs.mkdir(tmpDir, { recursive: true });
-  }
-  return removeTempDir;
+  await fs.mkdir(tmpDir, { recursive: true });
 });
 
+// `cli.test.ts` writes to the same folder in parallel, so only delete this file's output.
 afterEach(async () => {
-  await rimraf(`${tmpDir}/*.ts`, { glob: true });
+  await rimraf([path.join(tmpDir, 'out.ts'), path.join(tmpDir, 'emptyApi.ts')]);
 });
 
 test('calling without `outputFile` returns the generated api', async () => {
@@ -640,16 +637,6 @@ test('apiImport builds correct `import` statement', async () => {
 });
 
 describe('import paths', () => {
-  beforeAll(async () => {
-    if (!(await isDir(tmpDir))) {
-      await fs.mkdir(tmpDir, { recursive: true });
-    }
-  });
-
-  afterEach(async () => {
-    await rimraf(`${tmpDir}/*.ts`, { glob: true });
-  });
-
   test('should create paths relative to `outFile` when `apiFile` is relative (different folder)', async () => {
     await generateEndpoints({
       unionUndefined: true,
@@ -1008,16 +995,6 @@ describe('regex constants', () => {
 });
 
 describe('esmExtensions option', () => {
-  beforeAll(async () => {
-    if (!(await isDir(tmpDir))) {
-      await fs.mkdir(tmpDir, { recursive: true });
-    }
-  });
-
-  afterEach(async () => {
-    await rimraf(`${tmpDir}/*.ts`, { glob: true });
-  });
-
   test('should convert .ts to .js when esmExtensions is true', async () => {
     await generateEndpoints({
       apiFile: './fixtures/emptyApi.ts',

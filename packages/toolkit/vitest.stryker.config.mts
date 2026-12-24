@@ -1,5 +1,5 @@
 import { defineConfig, mergeConfig } from 'vitest/config'
-import base from './vitest.config.mts'
+import base from './vitest.config.mjs'
 
 export default mergeConfig(
   base,
