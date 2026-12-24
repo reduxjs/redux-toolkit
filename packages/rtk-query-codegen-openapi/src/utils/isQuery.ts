@@ -5,7 +5,9 @@ import type { EndpointOverrides, operationKeys } from '../types';
  * a mutation.
  *
  * An explicit {@linkcode EndpointOverrides.type | type} override always
- * wins; otherwise only `get` operations are treated as queries.
+ * wins; otherwise `get` operations are treated as queries, as are `query`
+ * operations, since {@link https://www.rfc-editor.org/rfc/rfc10008.html | RFC 10008}
+ * defines the QUERY method as safe and idempotent.
  *
  * @param verb - The HTTP verb of the operation.
  * @param overrides - The override matching the operation, if any.
@@ -18,5 +20,5 @@ export function isQuery(verb: (typeof operationKeys)[number], overrides: Endpoin
   if (overrides?.type) {
     return overrides.type === 'query';
   }
-  return verb === 'get';
+  return verb === 'get' || verb === 'query';
 }
