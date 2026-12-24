@@ -64,16 +64,16 @@ Reason: `undefined` cannot be serialized as JSON. Please use `null` or omit this
 
 ### 2. Does anything else fail the check?
 
-| Settled entry | Next in development |
-| --- | --- |
-| With an argument | accepted |
-| Failed request, thrown error | accepted, because errors are replaced with a plain object |
-| `null` data | accepted |
-| No argument, successful or failed | rejected at `originalArgs` |
-| Infinite query with no argument | rejected at `originalArgs` |
-| `undefined` field inside the argument | rejected at `originalArgs.region` |
-| `undefined` field inside the data | rejected at `data.region` |
-| `Date` inside the data | rejected at `data.at`, as a non-JSON type |
+| Settled entry                         | Next in development                                       |
+| ------------------------------------- | --------------------------------------------------------- |
+| With an argument                      | accepted                                                  |
+| Failed request, thrown error          | accepted, because errors are replaced with a plain object |
+| `null` data                           | accepted                                                  |
+| No argument, successful or failed     | rejected at `originalArgs`                                |
+| Infinite query with no argument       | rejected at `originalArgs`                                |
+| `undefined` field inside the argument | rejected at `originalArgs.region`                         |
+| `undefined` field inside the data     | rejected at `data.region`                                 |
+| `Date` inside the data                | rejected at `data.at`, as a non-JSON type                 |
 
 The JSON step fixes every row except `Date`, which it turns into a string. An infinite query whose first page parameter is `undefined` still refetches the right first page after the JSON step.
 
@@ -93,13 +93,13 @@ There is one related case. If the entry has expired (60 seconds unused by defaul
 
 This comparison comes from the docs, the RTK source and general knowledge of the wrapper. The old version was not built. Old line counts are estimates.
 
-| | Old | New |
-| --- | --- | --- |
-| Each `createApi` | `extractRehydrationInfo` and a `HYDRATE` type guard, returning `any` (about 8 lines) | nothing |
-| Store | `createWrapper(makeStore)` | `makeStore` |
-| Each page | `wrapper.getServerSideProps((store) => async (context) => ...)` | a plain function that creates a store and returns the payloads (2 more lines) |
-| `_app` | the wrapper's hook creates the store and hydrates | create the store, and hydrate in `useMemo` (about 4 lines) |
-| Shared code | none | `src/payloads.ts`, 21 lines with types, for two APIs |
+|                  | Old                                                                                  | New                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| Each `createApi` | `extractRehydrationInfo` and a `HYDRATE` type guard, returning `any` (about 8 lines) | nothing                                                                       |
+| Store            | `createWrapper(makeStore)`                                                           | `makeStore`                                                                   |
+| Each page        | `wrapper.getServerSideProps((store) => async (context) => ...)`                      | a plain function that creates a store and returns the payloads (2 more lines) |
+| `_app`           | the wrapper's hook creates the store and hydrates                                    | create the store, and hydrate in `useMemo` (about 4 lines)                    |
+| Shared code      | none                                                                                 | `src/payloads.ts`, 21 lines with types, for two APIs                          |
 
 The amount of code is about the same for two APIs. These are the differences that matter:
 
@@ -112,15 +112,15 @@ The amount of code is about the same for two APIs. These are the differences tha
 
 ## Problems in the docs
 
-| What I was trying to do | What was missing or wrong | What turned out to be right | Recommendation |
-| --- | --- | --- | --- |
-| Find how to server-render with Next | The Server Side Rendering page teaches only next-redux-wrapper and does not link to the hydration page | Use the hydration page | Fix. Most Pages Router users will land there |
-| Use `getStaticProps` | "Works the same way" is not enough. The documented code stores a failed request as a good page, and serves "Station unavailable" to everyone until the next rebuild (tested) | Throw on failure, so Next keeps the last good page, and set an age limit | Fix, with an example |
-| Fetch the signed-in user's data on the server | No example of passing the request's cookie on | `makeStore({ cookie })`, the thunk `extraArgument`, and `extra` in `prepareHeaders` | Fix. Every signed-in page needs it |
-| Use two APIs on a page | One line: "Each API has its own payload" | One props object with a payload for each | Simple fix: a short example |
-| Look up `dehydrate` and `hydrate` in the API reference | The API slice utilities page has no entries for them | The options are at the end of the hydration page | Simple fix: add links |
-| Know what Back costs | Nothing says that Next runs `getServerSideProps` on each client navigation, including Back | The browser sends no API requests, but the server repeats its own | Simple fix: one sentence |
-| Know which data wins | "Newer" does not say newer by finish time | See problem 1 | Fix with problem 1 |
+| What I was trying to do                                | What was missing or wrong                                                                                                                                                    | What turned out to be right                                                         | Recommendation                               |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------- |
+| Find how to server-render with Next                    | The Server Side Rendering page teaches only next-redux-wrapper and does not link to the hydration page                                                                       | Use the hydration page                                                              | Fix. Most Pages Router users will land there |
+| Use `getStaticProps`                                   | "Works the same way" is not enough. The documented code stores a failed request as a good page, and serves "Station unavailable" to everyone until the next rebuild (tested) | Throw on failure, so Next keeps the last good page, and set an age limit            | Fix, with an example                         |
+| Fetch the signed-in user's data on the server          | No example of passing the request's cookie on                                                                                                                                | `makeStore({ cookie })`, the thunk `extraArgument`, and `extra` in `prepareHeaders` | Fix. Every signed-in page needs it           |
+| Use two APIs on a page                                 | One line: "Each API has its own payload"                                                                                                                                     | One props object with a payload for each                                            | Simple fix: a short example                  |
+| Look up `dehydrate` and `hydrate` in the API reference | The API slice utilities page has no entries for them                                                                                                                         | The options are at the end of the hydration page                                    | Simple fix: add links                        |
+| Know what Back costs                                   | Nothing says that Next runs `getServerSideProps` on each client navigation, including Back                                                                                   | The browser sends no API requests, but the server repeats its own                   | Simple fix: one sentence                     |
+| Know which data wins                                   | "Newer" does not say newer by finish time                                                                                                                                    | See problem 1                                                                       | Fix with problem 1                           |
 
 ## Awkward parts
 

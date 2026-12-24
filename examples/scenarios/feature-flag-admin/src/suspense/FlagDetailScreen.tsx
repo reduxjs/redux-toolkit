@@ -106,11 +106,7 @@ function RulesPanel({
   return <RulesTable rules={rules} segments={segments} />
 }
 
-function UsagePanel({
-  usageRef,
-}: {
-  usageRef: TypedQueryRef<Usage, FlagArg>
-}) {
+function UsagePanel({ usageRef }: { usageRef: TypedQueryRef<Usage, FlagArg> }) {
   const { data } = useReadQuery(usageRef)
   return <UsageView usage={data} />
 }

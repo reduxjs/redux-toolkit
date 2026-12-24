@@ -1,5 +1,9 @@
 import type { GetStaticProps } from 'next'
-import { cases, experimentsApi, makeExperimentStore } from '../../experiments/api'
+import {
+  cases,
+  experimentsApi,
+  makeExperimentStore,
+} from '../../experiments/api'
 
 // `RAW_STATIC=1 next build` skips the JSON step, to see whether the build fails
 export const getStaticProps: GetStaticProps = async () => {

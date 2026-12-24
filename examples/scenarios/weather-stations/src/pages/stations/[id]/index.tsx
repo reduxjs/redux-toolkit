@@ -2,10 +2,7 @@ import type { GetStaticPaths, GetStaticProps } from 'next'
 import Link from 'next/link'
 import { useRouter } from 'next/router'
 import { dehydrateAll, type PageProps } from '../../../payloads'
-import {
-  stationsApi,
-  useGetStationQuery,
-} from '../../../services/stationsApi'
+import { stationsApi, useGetStationQuery } from '../../../services/stationsApi'
 import { makeStore } from '../../../store'
 
 export const getStaticPaths: GetStaticPaths = async () => {

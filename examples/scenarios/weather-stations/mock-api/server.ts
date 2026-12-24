@@ -53,10 +53,8 @@ const names: Record<UserId, string> = { alice: 'Alice Ames', bob: 'Bob Birch' }
 const isUser = (value: unknown): value is UserId =>
   value === 'alice' || value === 'bob'
 
-let stations: Record<
-  string,
-  ReturnType<typeof makeStations>['alder-point']
-> = makeStations()
+let stations: Record<string, ReturnType<typeof makeStations>['alder-point']> =
+  makeStations()
 let saved = makeSaved()
 let rules: Record<string, Rule> = {}
 let readings: Record<string, number> = {}

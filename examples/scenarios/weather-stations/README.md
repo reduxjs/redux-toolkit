@@ -34,12 +34,12 @@ Two production tests fail on purpose. They show older server data replacing newe
 
 ## Where to look
 
-| Path | What it shows |
-| --- | --- |
-| `src/pages/_app.tsx`, `src/payloads.ts` | Hydrating two APIs |
-| `src/pages/index.tsx` | Station list from `getServerSideProps` |
-| `src/pages/stations/[id]/index.tsx` | Static page that shows old data, then updates |
-| `src/pages/stations/[id]/live.tsx` | Polling, a slow request and a failed request |
-| `src/pages/saved.tsx` | One user's private data |
-| `src/pages/experiments/` | Pages that exist only for the tests |
-| `mock-api/server.ts` | The API, with a request log, delays and failures |
+| Path                                    | What it shows                                    |
+| --------------------------------------- | ------------------------------------------------ |
+| `src/pages/_app.tsx`, `src/payloads.ts` | Hydrating two APIs                               |
+| `src/pages/index.tsx`                   | Station list from `getServerSideProps`           |
+| `src/pages/stations/[id]/index.tsx`     | Static page that shows old data, then updates    |
+| `src/pages/stations/[id]/live.tsx`      | Polling, a slow request and a failed request     |
+| `src/pages/saved.tsx`                   | One user's private data                          |
+| `src/pages/experiments/`                | Pages that exist only for the tests              |
+| `mock-api/server.ts`                    | The API, with a request log, delays and failures |

@@ -90,9 +90,7 @@ export const forgetText = (page: Page) =>
 
 /** Text of the HTML, without the JSON that Next puts beside it. */
 export const visibleHtml = (html: string) =>
-  html
-    .replace(/<script[\s\S]*?<\/script>/g, '')
-    .replaceAll('<!-- -->', '')
+  html.replace(/<script[\s\S]*?<\/script>/g, '').replaceAll('<!-- -->', '')
 
 export const HOURS = 60 * 60 * 1000
 /** Long enough for an unwanted request to show up in the log. */

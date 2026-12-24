@@ -37,7 +37,7 @@ function setup() {
   return { api, server, makeStore }
 }
 
-const throughJson = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
+const throughJson = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 const show = (label: string, value: unknown) =>
   console.log(`${label}: ${JSON.stringify(value)}`)
 

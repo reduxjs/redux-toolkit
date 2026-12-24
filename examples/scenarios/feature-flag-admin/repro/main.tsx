@@ -40,7 +40,9 @@ const api = createApi({
 const selection = createSlice({
   name: 'selection',
   initialState: 'a',
-  reducers: { selected: (_state, action: { payload: string }) => action.payload },
+  reducers: {
+    selected: (_state, action: { payload: string }) => action.payload,
+  },
 })
 
 const store = configureStore({

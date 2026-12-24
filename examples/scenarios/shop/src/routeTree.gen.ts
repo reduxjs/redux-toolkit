@@ -57,7 +57,10 @@ export interface FileRoutesById {
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/later-payloads' | '/category/$category' | '/product/$productId'
+    | '/'
+    | '/later-payloads'
+    | '/category/$category'
+    | '/product/$productId'
   fileRoutesByTo: FileRoutesByTo
   to: '/' | '/later-payloads' | '/category/$category' | '/product/$productId'
   id:

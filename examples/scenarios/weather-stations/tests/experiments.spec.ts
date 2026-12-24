@@ -18,7 +18,9 @@ test('the documented getServerSideProps code in getStaticProps stores a failed p
   request,
 }) => {
   await api.rules({ 'GET /stations/alder-point': { status: 503 } })
-  const rebuild = await request.get('/api/revalidate?path=/experiments/docs-static')
+  const rebuild = await request.get(
+    '/api/revalidate?path=/experiments/docs-static',
+  )
   expect(await rebuild.json()).toEqual({ revalidated: true })
   await api.reset()
   const html = await (await request.get('/experiments/docs-static')).text()

@@ -1,5 +1,9 @@
 import type { GetServerSideProps } from 'next'
-import { cases, experimentsApi, makeExperimentStore } from '../../../experiments/api'
+import {
+  cases,
+  experimentsApi,
+  makeExperimentStore,
+} from '../../../experiments/api'
 
 // Returns the payload without the JSON step, to see what Next rejects.
 // `?omit` leaves out `originalArgs` when it is undefined, as `dehydrate` could.

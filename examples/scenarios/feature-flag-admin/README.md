@@ -2,11 +2,11 @@
 
 A small client-only app that compares plain RTK Query hooks with the Suspense hooks. The same screens exist in `src/query/` and `src/suspense/`, and the build mode picks which ones run.
 
-| Mode | Screens on Suspense |
-| --- | --- |
-| `query` | none |
-| `mixed` | flag page (the recommended result) |
-| `suspense` | flag page, flag list, audit log |
+| Mode       | Screens on Suspense                |
+| ---------- | ---------------------------------- |
+| `query`    | none                               |
+| `mixed`    | flag page (the recommended result) |
+| `suspense` | flag page, flag list, audit log    |
 
 - [EXPECTED.md](./EXPECTED.md): what each flow should do, mostly written before the app
 - [FINDINGS.md](./FINDINGS.md): problems found, and migration notes for each screen

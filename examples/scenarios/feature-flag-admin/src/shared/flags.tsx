@@ -34,13 +34,7 @@ export function FlagToggle({
   )
 }
 
-export function FlagTable({
-  flags,
-  stale,
-}: {
-  flags: Flag[]
-  stale: boolean
-}) {
+export function FlagTable({ flags, stale }: { flags: Flag[]; stale: boolean }) {
   if (flags.length === 0) return <p>No flags match.</p>
   return (
     <table data-testid="flag-table" data-env={flags[0].env}>

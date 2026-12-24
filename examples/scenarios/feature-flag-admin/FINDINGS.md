@@ -6,12 +6,12 @@ The app was built with `useQuery`, then migrated one screen at a time using only
 
 ## Result by screen
 
-| Screen | Recommendation | Why |
-| --- | --- | --- |
-| Flag page | Migrate | Segments and usage start with the flag request, not after it. Every panel gets an error state. |
-| Flag list | Optional | Behaves the same while requests succeed. Loses the automatic retry when the user returns after a failed first load. |
-| Audit log | Leave on `useQuery` | One polling request, so there is nothing to start earlier. Stops recovering by itself after a failed first load. |
-| Header count | Leave on `useQuery` | Needs `selectFromResult`, which the Suspense hooks don't support. |
+| Screen       | Recommendation      | Why                                                                                                                 |
+| ------------ | ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Flag page    | Migrate             | Segments and usage start with the flag request, not after it. Every panel gets an error state.                      |
+| Flag list    | Optional            | Behaves the same while requests succeed. Loses the automatic retry when the user returns after a failed first load. |
+| Audit log    | Leave on `useQuery` | One polling request, so there is nothing to start earlier. Stops recovering by itself after a failed first load.    |
+| Header count | Leave on `useQuery` | Needs `selectFromResult`, which the Suspense hooks don't support.                                                   |
 
 The `mixed` build is this recommendation, with only the flag page migrated. The `suspense` build migrates all three screens.
 
@@ -64,7 +64,7 @@ I deferred the argument first, following the `useSuspenseQuery` pattern, and hit
 
 ### 3. The error section stops before the argument changes
 
-The example has a Retry button but doesn't show how to clear the error when `id` changes. That needs `resetKeys` with the *deferred* value. With the current value, the app sent the old failed request again and showed the skeleton. **Recommendation:** add `resetKeys` to the example and one sentence.
+The example has a Retry button but doesn't show how to clear the error when `id` changes. That needs `resetKeys` with the _deferred_ value. With the current value, the app sent the old failed request again and showed the skeleton. **Recommendation:** add `resetKeys` to the example and one sentence.
 
 ### 4. A panel with its own boundary can hold back the page
 

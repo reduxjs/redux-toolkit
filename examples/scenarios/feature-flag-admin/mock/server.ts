@@ -189,8 +189,7 @@ async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL) {
     (f) => f.times > 0 && new RegExp(f.match).test(line),
   )
   if (failure) failure.times--
-  const failsRandomly =
-    flaky && line.includes('/usage') && Math.random() < 0.4
+  const failsRandomly = flaky && line.includes('/usage') && Math.random() < 0.4
 
   let status = 200
   let body: unknown

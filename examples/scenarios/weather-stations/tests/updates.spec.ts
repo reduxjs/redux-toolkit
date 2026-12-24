@@ -68,7 +68,9 @@ test.describe('live readings', () => {
 })
 
 test.describe('failed reading', () => {
-  test('one automatic retry that works replaces the error', async ({ page }) => {
+  test('one automatic retry that works replaces the error', async ({
+    page,
+  }) => {
     await api.rules({ 'GET /readings/frost-ridge': { status: 503, times: 1 } })
     await recordText(page)
     const response = await page.goto(FAILING)
@@ -80,8 +82,8 @@ test.describe('failed reading', () => {
     await settle(page)
     expect(await api.requests('browser')).toEqual(['GET /readings/frost-ridge'])
     // The error from the server is replaced by a loading state before the reading
-    const seen = (await seenText(page)).map((text) =>
-      /Reading unavailable|Loading reading|°C/.exec(text)?.[0],
+    const seen = (await seenText(page)).map(
+      (text) => /Reading unavailable|Loading reading|°C/.exec(text)?.[0],
     )
     expect(seen).toEqual(['Reading unavailable', 'Loading reading', '°C'])
   })
@@ -211,9 +213,7 @@ test.describe('newer browser data against a new server payload', () => {
     await api.rules({ 'GET /saved': { delay: 2500 } })
     await api.clearLog()
     await page.getByRole('link', { name: 'Saved' }).click()
-    await expect
-      .poll(() => api.requests('server'))
-      .toContain('GET /saved')
+    await expect.poll(() => api.requests('server')).toContain('GET /saved')
     await api.rules({})
     await page.getByRole('button', { name: 'Save Bear Lake' }).click()
     // The browser's own refetch finishes before the page's data arrives

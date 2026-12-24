@@ -12,5 +12,12 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "repro", "mock", "tests", "vite.config.ts", "playwright.config.ts"]
+  "include": [
+    "src",
+    "repro",
+    "mock",
+    "tests",
+    "vite.config.ts",
+    "playwright.config.ts"
+  ]
 }

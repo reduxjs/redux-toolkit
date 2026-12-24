@@ -391,7 +391,9 @@ test.describe('10. failure and retry', () => {
   })
 
   test('flag', async ({ app }) => {
-    await app.configure({ failures: [{ match: 'flags/checkout-v2$', times: 1 }] })
+    await app.configure({
+      failures: [{ match: 'flags/checkout-v2$', times: 1 }],
+    })
     await app.open('#/flags/checkout-v2')
     await expect(app.page.getByTestId('detail-error')).toBeVisible()
     await app.settle(1000)

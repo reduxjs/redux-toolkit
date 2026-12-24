@@ -10,13 +10,13 @@ Written before the app. "Server" means a request the Next server sends to the we
 
 ## Pages
 
-| Page | How it is built | Queries |
-| --- | --- | --- |
-| `/` station list | `getServerSideProps` | stations slice: `getStations` (no argument). accounts slice: `getSession` (no argument), and `getSaved` when signed in |
-| `/stations/[id]` | `getStaticProps`, revalidated hourly | stations slice: `getStation(id)`. The header's session is not in the static page |
-| `/stations/[id]/live` | `getServerSideProps` | stations slice: `getStation(id)`, `getReading(id)` with polling. accounts slice: `getSession` |
-| `/saved` | `getServerSideProps`, signed in only | accounts slice: `getSession`, `getSaved`. stations slice: `getStations` |
-| `/sign-in` | no data | session from the browser |
+| Page                  | How it is built                      | Queries                                                                                                                |
+| --------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `/` station list      | `getServerSideProps`                 | stations slice: `getStations` (no argument). accounts slice: `getSession` (no argument), and `getSaved` when signed in |
+| `/stations/[id]`      | `getStaticProps`, revalidated hourly | stations slice: `getStation(id)`. The header's session is not in the static page                                       |
+| `/stations/[id]/live` | `getServerSideProps`                 | stations slice: `getStation(id)`, `getReading(id)` with polling. accounts slice: `getSession`                          |
+| `/saved`              | `getServerSideProps`, signed in only | accounts slice: `getSession`, `getSaved`. stations slice: `getStations`                                                |
+| `/sign-in`            | no data                              | session from the browser                                                                                               |
 
 ## 1. Open the station list
 

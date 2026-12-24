@@ -1,5 +1,12 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react'
-import type { AuditEntry, Environment, Flag, Rule, Segment, Usage } from './types'
+import type {
+  AuditEntry,
+  Environment,
+  Flag,
+  Rule,
+  Segment,
+  Usage,
+} from './types'
 
 export interface FlagsArg {
   env: Environment
