@@ -314,7 +314,9 @@ function getPatternFromProperty(
  * @internal
  */
 function getRegexFlags(pattern: string): string {
-  if (!/\\[pPu]\{/.test(pattern)) return '';
+  // match every escape, so that the second backslash of `\\` doesn't start another one
+  const escapes = pattern.match(/\\(?:[pPu]\{|.)/g) ?? [];
+  if (!escapes.some((escape) => escape.endsWith('{') && escape !== '\\{')) return '';
   try {
     new RegExp(pattern, 'u');
     return 'u';

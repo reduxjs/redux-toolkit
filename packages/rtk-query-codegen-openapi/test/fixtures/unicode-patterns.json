@@ -46,6 +46,10 @@
           "mixed": {
             "type": "string",
             "pattern": "^\\p{L}+\\_$"
+          },
+          "escapedBackslash": {
+            "type": "string",
+            "pattern": "^\\\\p{2}.$"
           }
         }
       }

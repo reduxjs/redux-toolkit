@@ -1018,6 +1018,8 @@ describe('regex constants', () => {
     expect(api).toContain(String.raw`export const userSlugPattern = /^\w+\_\w+$/;`);
     // `\_` is a syntax error with the `u` flag
     expect(api).toContain(String.raw`export const userMixedPattern = /^\p{L}+\_$/;`);
+    // an escaped backslash followed by `p{2}` is not a Unicode escape
+    expect(api).toContain(String.raw`export const userEscapedBackslashPattern = /^\\p{2}.$/;`);
   });
 });
 
