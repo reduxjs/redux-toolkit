@@ -116,6 +116,14 @@ export type {
   CoreModule,
   PrefetchOptions,
 } from './core/module'
+export type {
+  InfiniteQueryRef,
+  QueryRef,
+  StartInfiniteQueryOptions,
+  StartQueryOptions,
+  TypedInfiniteQueryRef,
+  TypedQueryRef,
+} from './core/queryRef'
 export { defaultSerializeQueryArgs } from './defaultSerializeQueryArgs'
 export type { SerializeQueryArgs } from './defaultSerializeQueryArgs'
 
