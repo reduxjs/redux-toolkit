@@ -206,7 +206,13 @@ As a result, the `action` argument for the second `reducer` argument can be infe
 
 ```ts
 function isNumberValueAction(action: UnknownAction): action is PayloadAction<{ value: number }> {
-  return typeof action.payload.value === 'number'
+  const payload = (action as { payload?: unknown }).payload
+  return (
+    typeof payload === 'object' &&
+    payload !== null &&
+    'value' in payload &&
+    typeof payload.value === 'number'
+  )
 }
 
 createReducer({ value: 0 }, builder =>
