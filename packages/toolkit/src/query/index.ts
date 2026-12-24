@@ -55,6 +55,15 @@ export type {
   SchemaFailureInfo,
   SchemaType,
 } from './endpointDefinitions'
+export type {
+  DehydratedState,
+  DehydratedStateFromApi,
+  DehydratedQueryEntry,
+  DehydratedQueryResult,
+  DehydrateCandidate,
+  DehydrateOptions,
+  HydrateOptions,
+} from './core/buildHydration'
 export { fetchBaseQuery } from './fetchBaseQuery'
 export type {
   FetchBaseQueryArgs,

@@ -43,9 +43,10 @@
   "41": "getPreviousPageParam for endpoint '' must be a function if maxPages is used",
   "42": "Duplicate middleware references found when creating the store. Ensure that each middleware is only included once.",
   "43": "`builder.addAsyncThunk` should only be called before calling `builder.addDefaultCase`",
-  "44": "useReadQuery expects a query ref from `useStartQuery` or `api.endpoints.myEndpoint.startQuery`",
-  "45": "useReadQuery: the API for endpoint \"\" was not created with the React hooks module",
-  "46": "useReadQuery received a ref for endpoint \"\" after reading a different endpoint. Give the reader a key that changes with the endpoint.",
-  "47": "useReadQuery: no API with reducerPath \"\" was created with the React hooks module",
-  "48": "useReadQuery: APIs with reducerPath \"\" use different useDispatch hooks, so the reader can't tell which store to read from. Give each API its own reducerPath."
+  "44": "RTK Query: the request for \"\" was aborted before it settled.",
+  "45": "useReadQuery expects a query ref from `useStartQuery` or `api.endpoints.myEndpoint.startQuery`",
+  "46": "useReadQuery: the API for endpoint \"\" was not created with the React hooks module",
+  "47": "useReadQuery received a ref for endpoint \"\" after reading a different endpoint. Give the reader a key that changes with the endpoint.",
+  "48": "useReadQuery: no API with reducerPath \"\" was created with the React hooks module",
+  "49": "useReadQuery: APIs with reducerPath \"\" use different useDispatch hooks, so the reader can't tell which store to read from. Give each API its own reducerPath."
 }

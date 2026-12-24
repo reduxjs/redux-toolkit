@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [master]
+    branches: [master, v2.18-integration]
   pull_request:
 
 permissions:

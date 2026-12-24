@@ -449,7 +449,14 @@ export const buildQueryLifecycleHandler: InternalHandlerBuilder = ({
         arg: { endpointName, originalArgs },
       } = action.meta
       const endpointDefinition = getEndpointDefinition(context, endpointName)
-      const onQueryStarted = endpointDefinition?.onQueryStarted
+      // `onQueryStarted` runs for requests this client sends. A hydrated
+      // request was sent by the server.
+      const isHydrate =
+        'startReason' in action.meta.arg &&
+        action.meta.arg.startReason === 'hydrate'
+      const onQueryStarted = isHydrate
+        ? undefined
+        : endpointDefinition?.onQueryStarted
       if (onQueryStarted) {
         const lifecycle = {} as RequestLifecycle
         const queryFulfilled =

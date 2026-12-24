@@ -27,6 +27,7 @@ import type {
 import type { CacheLifecycle, RemovalReason } from './runtime'
 import { getThunkExtra, setCacheLifecycle } from './runtime'
 import { noop } from '../../utils/noop'
+import { hydrateLifecyclesSymbol } from '../buildInitiate'
 import { getEndpointDefinition } from '@internal/query/apiTypes'
 
 export type ReferenceCacheLifecycle = never
@@ -264,7 +265,8 @@ export const buildCacheLifecycleHandler: InternalHandlerBuilder = ({
     else setCacheLifecycle(runtime, cacheKey, lifecycle)
   }
 
-  const { removeMutationResult, cacheEntriesUpserted } = api.internalActions
+  const { removeMutationResult, cacheEntriesUpserted, queriesHydrated } =
+    api.internalActions
 
   function resolveLifecycleEntry(
     cacheKey: string,
@@ -338,14 +340,41 @@ export const buildCacheLifecycleHandler: InternalHandlerBuilder = ({
     if (queryThunk.pending.match(action)) {
       const [endpointName, originalArgs, requestId] =
         getActionMetaFields(action)
-      checkForNewCacheKey(
-        endpointName,
-        cacheKey,
-        requestId,
-        originalArgs,
-        action.meta.arg.startReason,
-      )
+      const { startReason } = action.meta.arg
+      if (
+        startReason !== 'hydrate' ||
+        action.meta.arg[hydrateLifecyclesSymbol]
+      ) {
+        checkForNewCacheKey(
+          endpointName,
+          cacheKey,
+          requestId,
+          originalArgs,
+          startReason,
+        )
+      }
       getLifecycle(cacheKey, false)?.requestIds?.add(requestId)
+    } else if (queriesHydrated.match(action)) {
+      for (const {
+        queryDescription,
+        status,
+        hasData,
+        data,
+      } of action.payload) {
+        const { endpointName, originalArgs, queryCacheKey } = queryDescription
+        if (action.meta.runLifecycles) {
+          checkForNewCacheKey(
+            endpointName,
+            queryCacheKey,
+            action.meta.requestId,
+            originalArgs,
+            'hydrate',
+          )
+        }
+        if (hasData) {
+          resolveLifecycleEntry(queryCacheKey, data, {}, false)
+        }
+      }
     } else if (cacheEntriesUpserted.match(action)) {
       for (const { queryDescription, value } of action.payload) {
         const { endpointName, originalArgs, queryCacheKey } = queryDescription
