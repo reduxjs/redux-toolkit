@@ -2,154 +2,159 @@
 
 exports[`multipart/form-data request bodies are converted to FormData 1`] = `
 "import { api } from "./fixtures/emptyApi";
-const appendToFormData = (
-  formData: globalThis.FormData,
-  key: string,
-  value: unknown,
-  contentType?: string,
+const createFormData = (
+  body: unknown,
+  contentTypes?: {
+    [key: string]: string[];
+  },
 ) => {
+  if (body == null) return undefined;
+  if (
+    body instanceof globalThis.FormData ||
+    globalThis.Object.prototype.toString.call(body) === "[object FormData]"
+  ) {
+    return body;
+  }
+  const formData = new globalThis.FormData();
   const isBlob = (part: unknown): part is globalThis.Blob =>
     part instanceof globalThis.Blob ||
-    Object.prototype.toString.call(part) === "[object Blob]" ||
-    Object.prototype.toString.call(part) === "[object File]";
-  const splitUnquoted = (value: string, separator: string) => {
-    const parts = [""];
-    let inQuotes = false;
-    for (let index = 0; index < value.length; index += 1) {
-      const char = value[index];
-      if (char === separator && !inQuotes) {
-        parts.push("");
-        continue;
-      }
-      parts[parts.length - 1] += char;
-      if (char === "\\\\" && inQuotes) {
-        index += 1;
-        parts[parts.length - 1] += value[index] ?? "";
-      } else if (char === '"') {
-        inQuotes = !inQuotes;
-      }
-    }
-    return parts.map((part) => part.trim());
-  };
+    globalThis.Object.prototype.toString.call(part) === "[object Blob]" ||
+    globalThis.Object.prototype.toString.call(part) === "[object File]";
   const mediaTypeOf = (type: string) =>
-    type.split(";", 1)[0].trim().toLowerCase();
+    (type.split(";", 1)[0] ?? "").trim().toLowerCase();
   const isJsonType = (type: string) => /[/+]json$/.test(mediaTypeOf(type));
-  const parametersOf = (type: string) =>
-    splitUnquoted(type, ";")
-      .slice(1)
-      .map((parameter) => {
-        const separator = parameter.indexOf("=");
-        return [
-          parameter.slice(0, separator).trim().toLowerCase(),
-          parameter.slice(separator + 1).trim(),
-        ];
-      });
-  const assertExactType = (type: string) => {
-    if (
-      parametersOf(type).some(
-        ([name, value]) => name !== "charset" && /[A-Z]/.test(value),
-      )
-    ) {
-      throw new TypeError(
-        "Cannot serialize multipart content type " +
-          type +
-          " exactly because standard Blob lowercases parameter values",
-      );
+  const isBareTextPlain = (type: string) =>
+    type.trim().toLowerCase() === "text/plain";
+  const printableType = (type: string) => {
+    for (let index = 0; index < type.length; index += 1) {
+      const code = type.charCodeAt(index);
+      if (code < 32 || code > 126) {
+        throw new globalThis.TypeError(
+          "Cannot serialize multipart content type " +
+            type +
+            " because standard Blob cannot represent it",
+        );
+      }
+    }
+    return type;
+  };
+  const charsetOf = (type: string) => {
+    for (const parameter of type.split(";").slice(1)) {
+      const separator = parameter.indexOf("=");
+      if (separator < 0) continue;
+      if (parameter.slice(0, separator).trim().toLowerCase() !== "charset")
+        continue;
+      return parameter
+        .slice(separator + 1)
+        .trim()
+        .replace(/^"|"$/g, "")
+        .toLowerCase();
     }
   };
-  const textBlob = (text: string, type: string) => {
-    const charset = parametersOf(type)
-      .find(([name]) => name === "charset")?.[1]
-      .replace(/"/g, "")
-      .toLowerCase();
+  const textType = (text: string, type: string) => {
+    printableType(type);
+    const charset = charsetOf(type);
     const isUtf8 =
       charset === undefined || charset === "utf-8" || charset === "utf8";
-    if (
-      !isUtf8 &&
-      (/[^ -~\\t\\r\\n]/.test(text) ||
-        !/^(us-ascii|iso-8859-\\d+|windows-125\\d)$/.test(charset))
-    ) {
-      throw new TypeError(
+    const isAsciiCompatible =
+      charset === "us-ascii" ||
+      /^iso-8859-\\d+$/.test(charset ?? "") ||
+      /^windows-125\\d$/.test(charset ?? "");
+    if (!isUtf8 && (!isAsciiCompatible || /[^\\x00-\\x7F]/.test(text))) {
+      throw new globalThis.TypeError(
         "Cannot serialize multipart text as " +
           type +
           " because standard Blob always encodes text as UTF-8",
       );
     }
-    return new globalThis.Blob([text], { type });
+    return type;
   };
-  const listedTypes = splitUnquoted(contentType ?? "", ",");
-  const concreteTypes = listedTypes.filter((type) => {
-    const mediaType = mediaTypeOf(type);
-    return mediaType.length > 0 && !mediaType.includes("*");
-  });
-  const singleType = listedTypes.length === 1 ? concreteTypes[0] : undefined;
-  const scalarType =
-    singleType ??
-    (concreteTypes.some((type) => mediaTypeOf(type) === "text/plain")
+  const append = (key: string, value: unknown) => {
+    const listedTypes = contentTypes?.[key] ?? [];
+    const concreteTypes = listedTypes.filter((type) => {
+      const mediaType = mediaTypeOf(type);
+      return mediaType.length > 0 && !mediaType.includes("*");
+    });
+    const singleType = listedTypes.length === 1 ? concreteTypes[0] : undefined;
+    const scalarType = concreteTypes.some(isBareTextPlain)
       ? undefined
-      : concreteTypes[0]);
-  const objectType =
-    concreteTypes.find(isJsonType) ?? concreteTypes[0] ?? "application/json";
-  for (const item of Array.isArray(value) ? value : [value]) {
-    if (item === undefined) continue;
-    if (isBlob(item)) {
-      if (singleType !== undefined && item.type !== singleType) {
-        assertExactType(singleType);
-        const name = (
-          item as {
-            name?: unknown;
+      : concreteTypes[0];
+    const objectType =
+      concreteTypes.find(isJsonType) ?? concreteTypes[0] ?? "application/json";
+    for (const item of globalThis.Array.isArray(value) ? value : [value]) {
+      if (item === undefined) continue;
+      if (isBlob(item)) {
+        if (
+          singleType !== undefined &&
+          item.type !== singleType.toLowerCase()
+        ) {
+          const name = (
+            item as {
+              name?: unknown;
+            }
+          ).name;
+          const encodedBlob = new globalThis.Blob([item], {
+            type: printableType(singleType),
+          });
+          if (typeof name === "string") {
+            formData.append(key, encodedBlob, name);
+          } else {
+            formData.append(key, encodedBlob);
           }
-        ).name;
-        const encodedBlob = new globalThis.Blob([item], { type: singleType });
-        if (typeof name === "string") {
-          formData.append(key, encodedBlob, name);
         } else {
-          formData.append(key, encodedBlob);
+          formData.append(key, item);
         }
-      } else {
-        formData.append(key, item);
+        continue;
       }
-      continue;
-    }
-    if (
-      typeof item === "string" ||
-      typeof item === "number" ||
-      typeof item === "boolean"
-    ) {
-      if (scalarType !== undefined) {
-        assertExactType(scalarType);
-        formData.append(
-          key,
-          textBlob(
-            isJsonType(scalarType) ? JSON.stringify(item) : String(item),
-            scalarType,
-          ),
+      if (
+        typeof item === "string" ||
+        typeof item === "number" ||
+        typeof item === "boolean"
+      ) {
+        if (scalarType !== undefined) {
+          const text = isJsonType(scalarType)
+            ? (globalThis.JSON.stringify(item) ?? "null")
+            : globalThis.String(item);
+          formData.append(
+            key,
+            new globalThis.Blob([text], { type: textType(text, scalarType) }),
+          );
+        } else {
+          formData.append(key, globalThis.String(item));
+        }
+        continue;
+      }
+      if (!isJsonType(objectType)) {
+        throw new globalThis.TypeError(
+          "Cannot serialize an object multipart part as " +
+            objectType +
+            "; only JSON object encodings are supported",
         );
-      } else {
-        formData.append(key, String(item));
       }
-      continue;
-    }
-    if (!isJsonType(objectType)) {
-      throw new TypeError(
-        "Cannot serialize an object multipart part as " +
-          objectType +
-          "; only JSON object encodings are supported",
+      const json = globalThis.JSON.stringify(item) ?? "null";
+      formData.append(
+        key,
+        new globalThis.Blob([json], { type: textType(json, objectType) }),
       );
     }
-    assertExactType(objectType);
-    formData.append(key, textBlob(JSON.stringify(item), objectType));
+  };
+  for (const [key, value] of globalThis.Object.entries(
+    body as {
+      [key: string]: unknown;
+    },
+  )) {
+    append(key, value);
   }
+  return formData;
 };
 const injectedRtkApi = api.injectEndpoints({
   endpoints: (build) => ({
     uploadAvatar: build.mutation<UploadAvatarApiResponse, UploadAvatarApiArg>({
-      query: (queryArg) => {
-        const formData = new globalThis.FormData();
-        for (const [key, value] of Object.entries(queryArg.body))
-          appendToFormData(formData, key, value);
-        return { url: \`/api/Avatar\`, method: "POST", body: formData };
-      },
+      query: (queryArg) => ({
+        url: \`/api/Avatar\`,
+        method: "POST",
+        body: createFormData(queryArg.body),
+      }),
     }),
   }),
   overrideExisting: false,
@@ -158,7 +163,7 @@ export { injectedRtkApi as enhancedApi };
 export type UploadAvatarApiResponse = /** status 200 Success */ string;
 export type UploadAvatarApiArg = {
   body: {
-    file: globalThis.Blob;
+    file: Blob;
     caption?: string | undefined;
     width?: number | undefined;
     published?: boolean | undefined;
@@ -168,198 +173,6 @@ export type UploadAvatarApiArg = {
           author?: string | undefined;
         }
       | undefined;
-  };
-};
-"
-`;
-
-exports[`the FormData conversion helper is emitted only once for several multipart endpoints 1`] = `
-"import { api } from "./fixtures/emptyApi";
-const appendToFormData = (
-  formData: globalThis.FormData,
-  key: string,
-  value: unknown,
-  contentType?: string,
-) => {
-  const isBlob = (part: unknown): part is globalThis.Blob =>
-    part instanceof globalThis.Blob ||
-    Object.prototype.toString.call(part) === "[object Blob]" ||
-    Object.prototype.toString.call(part) === "[object File]";
-  const splitUnquoted = (value: string, separator: string) => {
-    const parts = [""];
-    let inQuotes = false;
-    for (let index = 0; index < value.length; index += 1) {
-      const char = value[index];
-      if (char === separator && !inQuotes) {
-        parts.push("");
-        continue;
-      }
-      parts[parts.length - 1] += char;
-      if (char === "\\\\" && inQuotes) {
-        index += 1;
-        parts[parts.length - 1] += value[index] ?? "";
-      } else if (char === '"') {
-        inQuotes = !inQuotes;
-      }
-    }
-    return parts.map((part) => part.trim());
-  };
-  const mediaTypeOf = (type: string) =>
-    type.split(";", 1)[0].trim().toLowerCase();
-  const isJsonType = (type: string) => /[/+]json$/.test(mediaTypeOf(type));
-  const parametersOf = (type: string) =>
-    splitUnquoted(type, ";")
-      .slice(1)
-      .map((parameter) => {
-        const separator = parameter.indexOf("=");
-        return [
-          parameter.slice(0, separator).trim().toLowerCase(),
-          parameter.slice(separator + 1).trim(),
-        ];
-      });
-  const assertExactType = (type: string) => {
-    if (
-      parametersOf(type).some(
-        ([name, value]) => name !== "charset" && /[A-Z]/.test(value),
-      )
-    ) {
-      throw new TypeError(
-        "Cannot serialize multipart content type " +
-          type +
-          " exactly because standard Blob lowercases parameter values",
-      );
-    }
-  };
-  const textBlob = (text: string, type: string) => {
-    const charset = parametersOf(type)
-      .find(([name]) => name === "charset")?.[1]
-      .replace(/"/g, "")
-      .toLowerCase();
-    const isUtf8 =
-      charset === undefined || charset === "utf-8" || charset === "utf8";
-    if (
-      !isUtf8 &&
-      (/[^ -~\\t\\r\\n]/.test(text) ||
-        !/^(us-ascii|iso-8859-\\d+|windows-125\\d)$/.test(charset))
-    ) {
-      throw new TypeError(
-        "Cannot serialize multipart text as " +
-          type +
-          " because standard Blob always encodes text as UTF-8",
-      );
-    }
-    return new globalThis.Blob([text], { type });
-  };
-  const listedTypes = splitUnquoted(contentType ?? "", ",");
-  const concreteTypes = listedTypes.filter((type) => {
-    const mediaType = mediaTypeOf(type);
-    return mediaType.length > 0 && !mediaType.includes("*");
-  });
-  const singleType = listedTypes.length === 1 ? concreteTypes[0] : undefined;
-  const scalarType =
-    singleType ??
-    (concreteTypes.some((type) => mediaTypeOf(type) === "text/plain")
-      ? undefined
-      : concreteTypes[0]);
-  const objectType =
-    concreteTypes.find(isJsonType) ?? concreteTypes[0] ?? "application/json";
-  for (const item of Array.isArray(value) ? value : [value]) {
-    if (item === undefined) continue;
-    if (isBlob(item)) {
-      if (singleType !== undefined && item.type !== singleType) {
-        assertExactType(singleType);
-        const name = (
-          item as {
-            name?: unknown;
-          }
-        ).name;
-        const encodedBlob = new globalThis.Blob([item], { type: singleType });
-        if (typeof name === "string") {
-          formData.append(key, encodedBlob, name);
-        } else {
-          formData.append(key, encodedBlob);
-        }
-      } else {
-        formData.append(key, item);
-      }
-      continue;
-    }
-    if (
-      typeof item === "string" ||
-      typeof item === "number" ||
-      typeof item === "boolean"
-    ) {
-      if (scalarType !== undefined) {
-        assertExactType(scalarType);
-        formData.append(
-          key,
-          textBlob(
-            isJsonType(scalarType) ? JSON.stringify(item) : String(item),
-            scalarType,
-          ),
-        );
-      } else {
-        formData.append(key, String(item));
-      }
-      continue;
-    }
-    if (!isJsonType(objectType)) {
-      throw new TypeError(
-        "Cannot serialize an object multipart part as " +
-          objectType +
-          "; only JSON object encodings are supported",
-      );
-    }
-    assertExactType(objectType);
-    formData.append(key, textBlob(JSON.stringify(item), objectType));
-  }
-};
-const injectedRtkApi = api.injectEndpoints({
-  endpoints: (build) => ({
-    uploadAvatar: build.mutation<UploadAvatarApiResponse, UploadAvatarApiArg>({
-      query: (queryArg) => {
-        const formData = new globalThis.FormData();
-        for (const [key, value] of Object.entries(queryArg.body))
-          appendToFormData(formData, key, value);
-        return { url: \`/api/Avatar\`, method: "POST", body: formData };
-      },
-    }),
-    createDocument: build.mutation<
-      CreateDocumentApiResponse,
-      CreateDocumentApiArg
-    >({
-      query: (queryArg) => {
-        const formData =
-          queryArg.body === undefined ? undefined : new globalThis.FormData();
-        if (formData !== undefined)
-          for (const [key, value] of Object.entries(queryArg.body ?? {}))
-            appendToFormData(formData, key, value);
-        return { url: \`/api/Documents\`, method: "POST", body: formData };
-      },
-    }),
-  }),
-  overrideExisting: false,
-});
-export { injectedRtkApi as enhancedApi };
-export type UploadAvatarApiResponse = /** status 200 Success */ string;
-export type UploadAvatarApiArg = {
-  body: {
-    file: globalThis.Blob;
-    caption?: string | undefined;
-    width?: number | undefined;
-    published?: boolean | undefined;
-    tags?: string[] | undefined;
-    meta?:
-      | {
-          author?: string | undefined;
-        }
-      | undefined;
-  };
-};
-export type CreateDocumentApiResponse = /** status 200 Success */ string;
-export type CreateDocumentApiArg = {
-  body?: {
-    document?: globalThis.Blob | undefined;
   };
 };
 "

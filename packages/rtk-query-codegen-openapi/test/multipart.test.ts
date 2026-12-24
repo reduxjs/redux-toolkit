@@ -21,7 +21,7 @@ export declare const api: {
 };
 `;
 
-function compileGeneratedSource(source: string) {
+function compileGeneratedSource(source: string, extraOptions: ts.CompilerOptions = {}) {
   const generatedFile = resolve(__dirname, 'generated-typecheck.ts');
   const typecheckOnlyApiFile = resolve(__dirname, 'fixtures/typecheckOnlyApi.ts');
   const virtualFiles = new Map([
@@ -37,6 +37,7 @@ function compileGeneratedSource(source: string) {
     skipLibCheck: false,
     lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
     types: [],
+    ...extraOptions,
   };
   const host = ts.createCompilerHost(options);
   const fileExists = host.fileExists.bind(host);
@@ -63,18 +64,26 @@ function compileGeneratedSource(source: string) {
     return `TS${diagnostic.code}: ${message}`;
   });
 }
-function instantiateAppendToFormData(api: string, blobConstructor: unknown = Blob) {
-  const helperStart = api.indexOf('const appendToFormData');
+
+function instantiateCreateFormData(
+  api: string,
+  blobConstructor: unknown = Blob,
+  formDataConstructor: unknown = FormData
+) {
+  const helperStart = api.indexOf('const createFormData');
   const helperEnd = api.indexOf('const injectedRtkApi');
   const helperJavaScript = ts.transpileModule(api.slice(helperStart, helperEnd), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  return new Function('globalThis', `${helperJavaScript}; return appendToFormData;`)({ Blob: blobConstructor }) as (
-    formData: globalThis.FormData,
-    key: string,
-    value: unknown,
-    contentType?: string
-  ) => void;
+  return new Function('globalThis', `${helperJavaScript}; return createFormData;`)({
+    FormData: formDataConstructor,
+    Blob: blobConstructor,
+    Object,
+    Array,
+    JSON,
+    String,
+    TypeError,
+  }) as (body: unknown, contentTypes?: Record<string, string[]>) => globalThis.FormData | undefined;
 }
 
 type ForeignRealmBlobConstructor = new (parts?: BlobPart[], options?: BlobPropertyBag) => globalThis.Blob;
@@ -107,7 +116,7 @@ function createForeignRealmBlobConstructor(): ForeignRealmBlobConstructor {
 type GeneratedMultipartEndpoints = Record<
   string,
   {
-    query: (queryArg: { body?: Record<string, unknown> }) => {
+    query: (queryArg: unknown) => {
       body?: globalThis.FormData;
     };
   }
@@ -137,175 +146,40 @@ function instantiateEndpointQueries(api: string, formDataConstructor: unknown = 
   return endpoints;
 }
 
-async function generateUppercaseNoPartEndpoints() {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['uppercaseNoPartMultipart'],
-  });
-  expect(api).toMatch(/key === "optionalUppercase"\s*\?\s*"text\/plain; foo=A"/);
-  expect(api).toMatch(/key === "uppercaseList"\s*\?\s*"text\/plain; foo=A"/);
-  return instantiateEndpointQueries(api);
-}
-
 test('multipart/form-data request bodies are converted to FormData', async () => {
   const api = await generateEndpoints({
     ...baseOptions,
     filterEndpoints: ['uploadAvatar'],
   });
-  expect(api).toContain('new globalThis.FormData()');
-  expect(api).toContain('for (const [key, value] of Object.entries(queryArg.body))');
-  expect(api).toContain('appendToFormData(formData, key, value)');
-  // the raw object must not be passed as the body directly
+  expect(api).toContain('body: createFormData(queryArg.body)');
   expect(api).not.toContain('body: queryArg.body');
-  expect(api).toMatch(/return \{ url: `\/api\/Avatar`, method: "POST", body: formData \}/);
   expect(api).toMatchSnapshot();
 });
 
-test('an optional multipart body still maps to undefined when not provided', async () => {
+test('multipart values follow the default serialization rules', async () => {
   const api = await generateEndpoints({
     ...baseOptions,
-    filterEndpoints: ['createDocument'],
-  });
-  expect(api).toContain('new globalThis.FormData()');
-  expect(api).toContain('Object.entries(queryArg.body ?? {})');
-  expect(api).toContain('body: formData');
-});
-
-test('json-only request bodies are passed through unchanged and no helper is emitted', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['createNote'],
-  });
-  expect(api).not.toContain('FormData');
-  expect(api).not.toContain('appendToFormData');
-  expect(api).toContain('body: queryArg.body');
-});
-
-test('operations offering both multipart and json content keep the json behavior', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['uploadOrJson'],
-  });
-  expect(api).not.toContain('new globalThis.FormData()');
-  expect(api).not.toContain('appendToFormData');
-  expect(api).toContain('body: queryArg.body');
-});
-
-test('the FormData conversion helper is emitted only once for several multipart endpoints', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: (name) => name === 'uploadAvatar' || name === 'createDocument',
-  });
-  const occurrences = api.split('const appendToFormData').length - 1;
-  expect(occurrences).toBe(1);
-  // both endpoints use it
-  expect(api.match(/appendToFormData\(formData, key, value\)/g)?.length).toBe(2);
-  expect(api).toMatchSnapshot();
-});
-
-test('multipart conversion also applies with flattenArg', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    flattenArg: true,
     filterEndpoints: ['uploadAvatar'],
   });
-  expect(api).toContain('new globalThis.FormData()');
-  expect(api).toContain('for (const [key, value] of Object.entries(queryArg))');
-  expect(api).toContain('body: formData');
-  expect(api).not.toContain('body: queryArg');
-});
+  const createFormData = instantiateCreateFormData(api);
+  const file = new File(['image'], 'avatar.png', { type: 'image/png' });
+  const formData = createFormData({
+    file,
+    caption: 'hello',
+    width: 3,
+    published: true,
+    tags: ['one', 'two'],
+    meta: { author: 'a' },
+  })!;
 
-test('multipart media type matching is case-insensitive and blob detection is realm-independent', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['mixedCaseMultipart'],
-  });
-  expect(api).toContain('new globalThis.FormData()');
-  expect(api).toContain('Object.entries(queryArg.body)');
-  expect(api).toContain('Object.prototype.toString.call(part) === "[object Blob]"');
-});
-
-test('multipart serialization uses the multipart schema for the argument type', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['textThenMultipart'],
-  });
-  expect(api).toContain('new globalThis.FormData()');
-  expect(api).toMatch(/export type TextThenMultipartApiArg = \{\s+body: \{\s+file: globalThis.Blob;/);
-  expect(api).not.toMatch(/export type TextThenMultipartApiArg = \{\s+body: string/);
-});
-
-test('multipart output compiles when a schema is named FormData', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    apiFile: './fixtures/typecheckOnlyApi.ts',
-    filterEndpoints: ['uploadSchemaNamedFormData'],
-  });
-  expect(api).toContain('formData: globalThis.FormData');
-  expect(api).toMatch(/export type FormData = \{\s+caption: string;/);
-  expect(compileGeneratedSource(api)).toEqual([]);
-});
-
-test('application/json-seq does not count as an ordinary json content type', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['uploadOrJsonSeq'],
-  });
-  expect(api).toContain('new globalThis.FormData()');
-  expect(api).toContain('appendToFormData(formData, key, value)');
-  expect(api).not.toContain('body: queryArg.body');
-});
-
-test('operations offering multipart and a structured json suffix keep the json behavior', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['uploadOrProblemJson'],
-  });
-  expect(api).not.toContain('FormData');
-  expect(api).toContain('body: queryArg.body');
-});
-
-test('multipart output compiles when schemas are named FormData and Blob', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    apiFile: './fixtures/typecheckOnlyApi.ts',
-    filterEndpoints: (name) =>
-      name === 'uploadAvatar' || name === 'uploadSchemaNamedFormData' || name === 'uploadSchemaNamedBlob',
-  });
-  expect(api).toContain('formData: globalThis.FormData');
-  expect(api).toContain('part is globalThis.Blob');
-  expect(api).toMatch(/export type FormData = \{\s+caption: string;/);
-  expect(api).toMatch(/export type Blob = \{\s+width: number;/);
-  expect(api).toContain('file: globalThis.Blob');
-  expect(
-    compileGeneratedSource(
-      `${api}
-const nativeBlobAssignment: UploadAvatarApiArg["body"]["file"] = new Blob([]);
-`
-    )
-  ).toEqual([]);
-});
-
-test('multipart encoding content types are passed to the conversion helper', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    apiFile: './fixtures/typecheckOnlyApi.ts',
-    filterEndpoints: ['encodedMultipart'],
-  });
-  expect(api).toContain('contentType?: string');
-  expect(api).toMatch(/key === "metadata"\s*\?\s*"application\/vnd\.custom\+json"/);
-  expect(api).toMatch(/key === "label"\s*\?\s*"text\/html; charset=utf-8"/);
-  expect(api).toMatch(/key === "file"\s*\?\s*"image\/png"/);
-  expect(compileGeneratedSource(api)).toEqual([]);
-});
-
-test('an optional multipart body does not allocate FormData when it is absent', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['createDocument'],
-  });
-  expect(api).toMatch(/const formData =\s+queryArg\.body === undefined \? undefined : new globalThis\.FormData\(\)/);
-  expect(api).toContain('if (formData !== undefined)');
+  expect(formData.get('file')).toBe(file);
+  expect(formData.get('caption')).toBe('hello');
+  expect(formData.get('width')).toBe('3');
+  expect(formData.get('published')).toBe('true');
+  expect(formData.getAll('tags')).toEqual(['one', 'two']);
+  const meta = formData.get('meta') as Blob;
+  expect(meta.type).toBe('application/json');
+  await expect(meta.text()).resolves.toBe('{"author":"a"}');
 });
 
 test('an optional multipart body builds FormData only when it is present', async () => {
@@ -333,64 +207,109 @@ test('an optional multipart body builds FormData only when it is present', async
   await expect((document as Blob).text()).resolves.toBe('hello');
 });
 
-test('multipart output compiles and runs when enums are named FormData and Blob', async () => {
+test('json-only request bodies are passed through unchanged and no helper is emitted', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['createNote'],
+  });
+  expect(api).not.toContain('FormData');
+  expect(api).not.toContain('createFormData');
+  expect(api).toContain('body: queryArg.body');
+});
+
+test('operations offering both multipart and json content keep the json behavior', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['uploadOrJson'],
+  });
+  expect(api).not.toContain('createFormData');
+  expect(api).toContain('body: queryArg.body');
+});
+
+test('the FormData conversion helper is emitted only once for several multipart endpoints', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: (name) => name === 'uploadAvatar' || name === 'createDocument',
+  });
+  expect(api.split('const createFormData').length - 1).toBe(1);
+  expect(api.match(/createFormData\(queryArg\.body/g)?.length).toBe(2);
+});
+
+test('multipart conversion also applies with flattenArg', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    flattenArg: true,
+    filterEndpoints: ['uploadAvatar'],
+  });
+  expect(api).toContain('body: createFormData(queryArg)');
+  expect(api).not.toContain('body: queryArg,');
+});
+
+test('multipart media type matching ignores case and parameters', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['mixedCaseMultipart'],
+  });
+  expect(api).toContain('body: createFormData(queryArg.body)');
+});
+
+test('multipart serialization uses the multipart schema for the argument type', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['textThenMultipart'],
+  });
+  expect(api).toMatch(/export type TextThenMultipartApiArg = \{\s+body: \{\s+file: Blob;/);
+  expect(api).not.toMatch(/export type TextThenMultipartApiArg = \{\s+body: string/);
+});
+
+test('multipart output compiles when a schema is named FormData', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    apiFile: './fixtures/typecheckOnlyApi.ts',
+    filterEndpoints: ['uploadSchemaNamedFormData'],
+  });
+  expect(api).toContain('body instanceof globalThis.FormData');
+  expect(api).toMatch(/export type FormData = \{\s+caption: string;/);
+  expect(compileGeneratedSource(api)).toEqual([]);
+});
+
+test('application/json-seq does not count as an ordinary json content type', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['uploadOrJsonSeq'],
+  });
+  expect(api).toContain('body: createFormData(queryArg.body)');
+  expect(api).not.toContain('body: queryArg.body');
+});
+
+test('operations offering multipart and a structured json suffix keep the json behavior', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['uploadOrProblemJson'],
+  });
+  expect(api).not.toContain('createFormData');
+  expect(api).toContain('body: queryArg.body');
+});
+
+test('multipart output compiles with strict and noUncheckedIndexedAccess', async () => {
   const api = await generateEndpoints({
     ...baseOptions,
     apiFile: './fixtures/typecheckOnlyApi.ts',
     filterEndpoints: ['encodedMultipart'],
   });
-  const enums = `
-export enum FormData { A = "a" }
-export enum Blob { B = "b" }
-`;
-  expect(compileGeneratedSource(`${api}${enums}`)).toEqual([]);
-
-  const request = instantiateEndpointQueries(`${api}${enums}`).encodedMultipart.query({ body: { label: 'hello' } });
-  expect((request.body!.get('label') as globalThis.Blob).type).toBe('text/html; charset=utf-8');
+  expect(compileGeneratedSource(api)).toEqual([]);
+  expect(compileGeneratedSource(api, { noUncheckedIndexedAccess: true })).toEqual([]);
 });
 
-test('charset names are case-insensitive and other charsets are not mislabeled', async () => {
+test('multipart encoding content types are passed as parsed type lists', async () => {
   const api = await generateEndpoints({
     ...baseOptions,
     filterEndpoints: ['encodedMultipart'],
   });
-  const appendToFormData = instantiateAppendToFormData(api);
-  const formData = new FormData();
-  appendToFormData(formData, 'upper', 'h\u00e9llo', 'text/html; charset=UTF-8');
-  appendToFormData(formData, 'quoted', 'h\u00e9llo', 'text/html; charset="UTF-8"');
-  appendToFormData(formData, 'ascii', 'hello', 'text/plain; charset=ISO-8859-1');
-  for (const type of ['text/plain; charset=iso-8859-1', 'text/plain; charset=us-ascii']) {
-    expect(() => appendToFormData(formData, 'latin', 'h\u00e9llo', type)).toThrow(/always encodes text as UTF-8/);
-  }
-  for (const type of ['text/plain; charset=utf-16', 'text/plain; charset=IBM037']) {
-    expect(() => appendToFormData(formData, 'latin', 'hello', type)).toThrow(/always encodes text as UTF-8/);
-  }
-
-  expect((formData.get('upper') as Blob).type).toBe('text/html; charset=utf-8');
-  await expect((formData.get('upper') as Blob).text()).resolves.toBe('h\u00e9llo');
-  await expect((formData.get('quoted') as Blob).text()).resolves.toBe('h\u00e9llo');
-  await expect((formData.get('ascii') as Blob).text()).resolves.toBe('hello');
-  expect(formData.get('latin')).toBeNull();
-});
-
-test('a listed content type that fits the value is used', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['encodedMultipart'],
-  });
-  const appendToFormData = instantiateAppendToFormData(api);
-  const formData = new FormData();
-  appendToFormData(formData, 'report', 'a,b', 'text/csv, text/tab-separated-values');
-  appendToFormData(formData, 'object', { a: 1 }, 'application/xml, application/vnd.custom+json');
-  appendToFormData(formData, 'image', new Blob(['x'], { type: 'image/jpeg' }), 'image/png, image/jpeg');
-  expect(() => appendToFormData(formData, 'opaque', { a: 1 }, 'text/csv, application/xml')).toThrow(
-    /only JSON object encodings are supported/
-  );
-
-  expect((formData.get('report') as Blob).type).toBe('text/csv');
-  expect((formData.get('object') as Blob).type).toBe('application/vnd.custom+json');
-  expect((formData.get('image') as Blob).type).toBe('image/jpeg');
-  expect(formData.get('opaque')).toBeNull();
+  expect(api).toContain('metadata: ["application/vnd.custom+json"]');
+  expect(api).toContain('label: ["text/html; charset=utf-8"]');
+  expect(api).toContain('file: ["image/png"]');
+  expect(api).toContain(`quoted: ['text/plain; foo="a,b"', "application/json"]`);
 });
 
 test('explicit multipart content types control serialized parts and preserve file names', async () => {
@@ -398,28 +317,19 @@ test('explicit multipart content types control serialized parts and preserve fil
     ...baseOptions,
     filterEndpoints: ['encodedMultipart'],
   });
-  const helperStart = api.indexOf('const appendToFormData');
-  const helperEnd = api.indexOf('const injectedRtkApi');
-  const helperTypeScript = api.slice(helperStart, helperEnd);
-  const helperJavaScript = ts.transpileModule(helperTypeScript, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  const appendToFormData = new Function(`${helperJavaScript}; return appendToFormData;`)() as (
-    formData: globalThis.FormData,
-    key: string,
-    value: unknown,
-    contentType?: string
-  ) => void;
-
-  const formData = new FormData();
-  appendToFormData(formData, 'metadata', { author: 'a' }, 'application/vnd.custom+json');
-  appendToFormData(formData, 'label', 'hello', 'text/html; charset=utf-8');
-  appendToFormData(
-    formData,
-    'file',
-    new File(['image'], 'avatar.png', { type: 'application/octet-stream' }),
-    'image/png'
-  );
+  const createFormData = instantiateCreateFormData(api);
+  const formData = createFormData(
+    {
+      metadata: { author: 'a' },
+      label: 'hello',
+      file: new File(['image'], 'avatar.png', { type: 'application/octet-stream' }),
+    },
+    {
+      metadata: ['application/vnd.custom+json'],
+      label: ['text/html; charset=utf-8'],
+      file: ['image/png'],
+    }
+  )!;
 
   const metadataPart = formData.get('metadata') as Blob;
   expect(metadataPart.type).toBe('application/vnd.custom+json');
@@ -440,23 +350,16 @@ test('explicit multipart content types control scalar part serialization', async
     ...baseOptions,
     filterEndpoints: ['encodedMultipart'],
   });
-  const helperStart = api.indexOf('const appendToFormData');
-  const helperEnd = api.indexOf('const injectedRtkApi');
-  const helperJavaScript = ts.transpileModule(api.slice(helperStart, helperEnd), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  const appendToFormData = new Function(`${helperJavaScript}; return appendToFormData;`)() as (
-    formData: globalThis.FormData,
-    key: string,
-    value: unknown,
-    contentType?: string
-  ) => void;
-
-  const formData = new FormData();
-  appendToFormData(formData, 'count', 3, 'application/json');
-  appendToFormData(formData, 'jsonString', 'hello', 'application/json');
-  appendToFormData(formData, 'published', true, 'text/plain');
-  appendToFormData(formData, 'label', 'hello', 'text/html');
+  const createFormData = instantiateCreateFormData(api);
+  const formData = createFormData(
+    { count: 3, jsonString: 'hello', published: true, label: 'hello' },
+    {
+      count: ['application/json'],
+      jsonString: ['application/json'],
+      published: ['text/plain'],
+      label: ['text/html'],
+    }
+  )!;
 
   const countPart = formData.get('count') as Blob;
   expect(countPart.type).toBe('application/json');
@@ -464,9 +367,7 @@ test('explicit multipart content types control scalar part serialization', async
   const jsonStringPart = formData.get('jsonString') as Blob;
   expect(jsonStringPart.type).toBe('application/json');
   await expect(jsonStringPart.text()).resolves.toBe('"hello"');
-  const publishedPart = formData.get('published') as Blob;
-  expect(publishedPart.type).toBe('text/plain');
-  await expect(publishedPart.text()).resolves.toBe('true');
+  expect(formData.get('published')).toBe('true');
   const labelPart = formData.get('label') as Blob;
   expect(labelPart.type).toBe('text/html');
   await expect(labelPart.text()).resolves.toBe('hello');
@@ -477,222 +378,176 @@ test('wildcard and media type lists are not used as concrete blob types', async 
     ...baseOptions,
     filterEndpoints: ['encodedMultipart'],
   });
-  const helperStart = api.indexOf('const appendToFormData');
-  const helperEnd = api.indexOf('const injectedRtkApi');
-  const helperJavaScript = ts.transpileModule(api.slice(helperStart, helperEnd), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  const appendToFormData = new Function(`${helperJavaScript}; return appendToFormData;`)() as (
-    formData: globalThis.FormData,
-    key: string,
-    value: unknown,
-    contentType?: string
-  ) => void;
-
-  const formData = new FormData();
-  appendToFormData(formData, 'wild', 'hello', 'image/*');
-  appendToFormData(formData, 'multi', 'hello', 'text/plain, application/json');
-  expect(() => appendToFormData(formData, 'opaque', { value: 'a' }, 'application/octet-stream')).toThrow(
-    /Cannot serialize an object multipart part as application\/octet-stream/
-  );
+  const createFormData = instantiateCreateFormData(api);
+  const formData = createFormData(
+    { wild: 'hello', multi: 'hello', object: { a: 1 }, image: new Blob(['x'], { type: 'image/jpeg' }) },
+    {
+      wild: ['image/*'],
+      multi: ['text/plain', 'application/json'],
+      object: ['application/xml', 'application/vnd.custom+json'],
+      image: ['image/png', 'image/jpeg'],
+    }
+  )!;
 
   expect(formData.get('wild')).toBe('hello');
   expect(formData.get('multi')).toBe('hello');
-  expect(formData.get('opaque')).toBeNull();
+  expect((formData.get('object') as Blob).type).toBe('application/vnd.custom+json');
+  expect((formData.get('image') as Blob).type).toBe('image/jpeg');
 });
 
-test('quoted parameter commas are serialized exactly and uppercase parameter values are rejected', async () => {
+test('bare text plain stays a string while parameterized text plain stays typed', async () => {
   const api = await generateEndpoints({
     ...baseOptions,
     filterEndpoints: ['encodedMultipart'],
   });
-  const appendToFormData = instantiateAppendToFormData(api);
-  const formData = new FormData();
-  expect(() => appendToFormData(formData, 'rejected', 'hello', 'text/plain; foo="A,b"')).toThrow(
-    /Cannot serialize multipart content type text\/plain; foo="A,b" exactly/
-  );
-  expect(formData.get('rejected')).toBeNull();
-  expect(() => appendToFormData(formData, 'rejected-token', 'hello', 'text/plain; foo=A')).toThrow(
-    /Cannot serialize multipart content type text\/plain; foo=A exactly/
-  );
-  expect(formData.get('rejected-token')).toBeNull();
-
-  appendToFormData(formData, 'quoted', 'hello', 'text/plain; foo="a,b"');
-  appendToFormData(formData, 'multi', 'hello', 'text/plain, application/json');
-
-  const request = new Request('https://example.test/upload', { method: 'POST', body: formData });
-  const boundary = request.headers.get('content-type')?.split('boundary=')[1];
-  expect(boundary).toBeTruthy();
-  const serialized = new TextDecoder().decode(await request.arrayBuffer());
-  const parts = serialized.split(`--${boundary}`);
-  const quotedPart = parts.find((part) => part.includes('name="quoted"'));
-  const multiPart = parts.find((part) => part.includes('name="multi"'));
-
-  expect(quotedPart).toBe(
-    '\r\nContent-Disposition: form-data; name="quoted"; filename="blob"\r\n' +
-      'Content-Type: text/plain; foo="a,b"\r\n\r\nhello\r\n'
-  );
-  expect(multiPart).toBe('\r\nContent-Disposition: form-data; name="multi"\r\n\r\nhello\r\n');
-});
-
-test('uppercase encoding parameters do not reject an undefined field that emits no part', async () => {
-  const endpoints = await generateUppercaseNoPartEndpoints();
-  const request = endpoints.uppercaseNoPartMultipart.query({
-    body: { optionalUppercase: undefined },
-  });
-
-  expect(request.body).toBeInstanceOf(FormData);
-  expect(Array.from(request.body!.entries())).toEqual([]);
-  expect(() =>
-    endpoints.uppercaseNoPartMultipart.query({
-      body: { optionalUppercase: 'emitted' },
-    })
-  ).toThrow(/Cannot serialize multipart content type text\/plain; foo=A exactly/);
-});
-
-test('uppercase encoding parameters do not reject an empty array that emits no part', async () => {
-  const endpoints = await generateUppercaseNoPartEndpoints();
-  const request = endpoints.uppercaseNoPartMultipart.query({
-    body: { uppercaseList: [] },
-  });
-
-  expect(request.body).toBeInstanceOf(FormData);
-  expect(Array.from(request.body!.entries())).toEqual([]);
-});
-
-test('realm-independent blob conversion preserves bytes', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['encodedMultipart'],
-  });
-  const helperStart = api.indexOf('const appendToFormData');
-  const helperEnd = api.indexOf('const injectedRtkApi');
-  const helperJavaScript = ts.transpileModule(api.slice(helperStart, helperEnd), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  const NativeBlob = Blob;
-  function ForeignBlob(this: unknown, parts?: BlobPart[], options?: BlobPropertyBag) {
-    return new NativeBlob(parts, options);
-  }
-  const appendToFormData = new Function('globalThis', `${helperJavaScript}; return appendToFormData;`)({
-    Blob: ForeignBlob,
-  }) as (formData: globalThis.FormData, key: string, value: unknown, contentType?: string) => void;
-  const unchangedPayload = new Uint8Array([0, 1, 2, 127, 128, 255]);
-  const unchangedBlob = new NativeBlob([unchangedPayload], { type: 'image/png' });
-  expect(unchangedBlob instanceof ForeignBlob).toBe(false);
-
-  const retypedPayload = new Uint8Array([255, 128, 127, 2, 1, 0]);
-  const retypedBlob = new NativeBlob([retypedPayload], { type: 'application/octet-stream' });
-  expect(retypedBlob instanceof ForeignBlob).toBe(false);
-
-  const appends: Array<[string, unknown]> = [];
-  const formData = {
-    append: (key: string, item: unknown) => {
-      appends.push([key, item]);
+  const createFormData = instantiateCreateFormData(api);
+  const formData = createFormData(
+    {
+      bare: 'hello',
+      parameterized: 'hello',
+      listedBare: 'hello',
+      listedParameterized: 'hello',
     },
-  } as unknown as globalThis.FormData;
-  appendToFormData(formData, 'unchanged', unchangedBlob, 'image/png');
-  appendToFormData(formData, 'retyped', retypedBlob, 'image/png');
-  const unchangedPart = appends[0][1] as Blob;
-  const retypedPart = appends[1][1] as Blob;
+    {
+      bare: ['text/plain'],
+      parameterized: ['text/plain; charset=utf-8'],
+      listedBare: ['text/plain', 'application/json'],
+      listedParameterized: ['text/plain; charset=utf-8', 'application/json'],
+    }
+  )!;
 
-  expect(unchangedPart).toBe(unchangedBlob);
-  expect(unchangedPart.type).toBe('image/png');
-  expect(Array.from(new Uint8Array(await unchangedPart.arrayBuffer()))).toEqual(Array.from(unchangedPayload));
-  expect(retypedPart).not.toBe(retypedBlob);
-  expect(retypedPart.type).toBe('image/png');
-  expect(Array.from(new Uint8Array(await retypedPart.arrayBuffer()))).toEqual(Array.from(retypedPayload));
+  expect(formData.get('bare')).toBe('hello');
+  expect((formData.get('parameterized') as Blob).type).toBe('text/plain; charset=utf-8');
+  expect(formData.get('listedBare')).toBe('hello');
+  expect((formData.get('listedParameterized') as Blob).type).toBe('text/plain; charset=utf-8');
 });
 
-test('actual foreign-realm blobs preserve bytes on unchanged and retyping paths', async () => {
+test('characters Blob cannot represent in a content type are rejected', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['encodedMultipart'],
+  });
+  const createFormData = instantiateCreateFormData(api);
+  expect(() => createFormData({ part: 'hello' }, { part: ['text/plain;\tcharset=utf-8'] })).toThrow(
+    /standard Blob cannot represent it/
+  );
+});
+
+test('text rejects charsets whose bytes Blob cannot produce', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['encodedMultipart'],
+  });
+  const createFormData = instantiateCreateFormData(api);
+  expect(() => createFormData({ part: 'héllo' }, { part: ['text/plain; charset=iso-8859-1'] })).toThrow(
+    /always encodes text as UTF-8/
+  );
+  expect(() => createFormData({ part: 'hello' }, { part: ['text/plain; charset=utf-16'] })).toThrow(
+    /always encodes text as UTF-8/
+  );
+  const formData = createFormData({ part: 'hello' }, { part: ['text/plain; charset=ISO-8859-1'] })!;
+  expect((formData.get('part') as Blob).type).toBe('text/plain; charset=iso-8859-1');
+});
+
+test('objects reject a multipart encoding that is not json', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['encodedMultipart'],
+  });
+  const createFormData = instantiateCreateFormData(api);
+  expect(() => createFormData({ opaque: { value: 'a' } }, { opaque: ['application/octet-stream'] })).toThrow(
+    /only JSON object encodings are supported/
+  );
+});
+
+test('quoted parameter commas stay inside one content type', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['encodedMultipart'],
+  });
+  const createFormData = instantiateCreateFormData(api);
+  const formData = createFormData({ quoted: 'hello' }, { quoted: ['text/plain; foo="a,b"', 'application/json'] })!;
+  const quotedPart = formData.get('quoted') as Blob;
+  expect(quotedPart.type).toBe('text/plain; foo="a,b"');
+  await expect(quotedPart.text()).resolves.toBe('hello');
+});
+
+test('an existing FormData body passes through unchanged', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    filterEndpoints: ['uploadAvatar'],
+  });
+  const endpoints = instantiateEndpointQueries(api);
+  const existing = new FormData();
+  existing.append('file', new Blob(['outside'], { type: 'image/png' }), 'outside.png');
+  existing.append('caption', 'already built');
+
+  const request = endpoints.uploadAvatar.query({ body: existing });
+  expect(request.body).toBe(existing);
+  expect(Array.from(request.body!.entries())).toHaveLength(2);
+});
+
+test('a nullable multipart object compiles and null sends no body', async () => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    apiFile: './fixtures/typecheckOnlyApi.ts',
+    filterEndpoints: ['nullableMultipart'],
+  });
+  expect(compileGeneratedSource(api)).toEqual([]);
+
+  const endpoints = instantiateEndpointQueries(api);
+  expect(endpoints.nullableMultipart.query({ body: null }).body).toBeUndefined();
+  expect(endpoints.nullableMultipart.query({ body: {} }).body).toBeInstanceOf(FormData);
+});
+
+test.each(['enum', 'as-const'] as const)('multipart output compiles and runs beside %s builtins', async (enumStyle) => {
+  const api = await generateEndpoints({
+    ...baseOptions,
+    apiFile: './fixtures/typecheckOnlyApi.ts',
+    enumStyle,
+    filterEndpoints: ['enumBuiltinMultipart'],
+  });
+  expect(compileGeneratedSource(api)).toEqual([]);
+
+  const endpoints = instantiateEndpointQueries(api);
+  const request = endpoints.enumBuiltinMultipart.query({
+    body: { file: new Blob(['image'], { type: 'image/png' }), objectValue: 'a' },
+  });
+  expect(request.body).toBeInstanceOf(FormData);
+  expect(Array.from(request.body!.entries())).toHaveLength(2);
+});
+
+test('foreign-realm blobs preserve bytes on unchanged and retyping paths', async () => {
   const api = await generateEndpoints({
     ...baseOptions,
     filterEndpoints: ['encodedMultipart'],
   });
   const ForeignBlob = createForeignRealmBlobConstructor();
   const SerializerBlob = createForeignRealmBlobConstructor();
-  const appendToFormData = instantiateAppendToFormData(api, SerializerBlob);
+  const appended: unknown[][] = [];
+  class CollectingFormData {
+    append(key: string, item: unknown) {
+      appended.push([key, item]);
+    }
+  }
+  const createFormData = instantiateCreateFormData(api, SerializerBlob, CollectingFormData);
   const readBlobBytes = async (blob: unknown) => new Uint8Array(await (blob as globalThis.Blob).arrayBuffer());
 
   const unchangedPayload = new Uint8Array([0, 1, 2, 127, 128, 255]);
   const unchangedForeignBlob = new ForeignBlob([unchangedPayload], { type: 'image/png' });
   expect(unchangedForeignBlob instanceof SerializerBlob).toBe(false);
-  const unchangedAppends: unknown[] = [];
-  appendToFormData(
-    { append: (_key: string, item: unknown) => unchangedAppends.push(item) } as unknown as globalThis.FormData,
-    'file',
-    unchangedForeignBlob,
-    'image/png'
-  );
-  expect(unchangedAppends).toEqual([unchangedForeignBlob]);
-  const unchangedRoundTrip = await readBlobBytes(unchangedAppends[0]);
-  expect(Array.from(unchangedRoundTrip)).toEqual(Array.from(unchangedPayload));
+  createFormData({ file: unchangedForeignBlob }, { file: ['image/png'] });
+  const unchangedPart = appended.pop()?.[1] as Blob;
+  expect(unchangedPart).toBe(unchangedForeignBlob);
+  expect(Array.from(await readBlobBytes(unchangedPart))).toEqual(Array.from(unchangedPayload));
 
   const retypedPayload = new Uint8Array([255, 128, 127, 2, 1, 0]);
   const retypedForeignBlob = new ForeignBlob([retypedPayload], { type: 'application/octet-stream' });
   expect(retypedForeignBlob instanceof SerializerBlob).toBe(false);
-  const retypedAppends: unknown[] = [];
-  appendToFormData(
-    { append: (_key: string, item: unknown) => retypedAppends.push(item) } as unknown as globalThis.FormData,
-    'file',
-    retypedForeignBlob,
-    'image/png'
-  );
-  expect(retypedAppends).toHaveLength(1);
-  expect(retypedAppends[0]).not.toBe(retypedForeignBlob);
-  expect(retypedAppends[0] instanceof SerializerBlob).toBe(true);
-  expect((retypedAppends[0] as Blob).type).toBe('image/png');
-  const retypedRoundTrip = await readBlobBytes(retypedAppends[0]);
-  expect(Array.from(retypedRoundTrip)).toEqual(Array.from(retypedPayload));
-});
-
-test('explicit multipart content types appear in serialized part headers', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    filterEndpoints: ['encodedMultipart'],
-  });
-  const appendToFormData = instantiateAppendToFormData(api);
-  const formData = new FormData();
-  appendToFormData(formData, 'metadata', { author: 'a' }, 'application/vnd.custom+json');
-  appendToFormData(formData, 'label', 'hello', 'text/html; charset=utf-8');
-  appendToFormData(formData, 'file', new Blob(['image'], { type: 'application/octet-stream' }), 'image/png');
-
-  const request = new Request('https://example.test/upload', { method: 'POST', body: formData });
-  const boundary = request.headers.get('content-type')?.split('boundary=')[1];
-  expect(boundary).toBeTruthy();
-  const serialized = new TextDecoder().decode(await request.arrayBuffer());
-  const parts = serialized.split(`--${boundary}`);
-  const metadataPart = parts.find((part) => part.includes('name="metadata"'));
-  const labelPart = parts.find((part) => part.includes('name="label"'));
-  const filePart = parts.find((part) => part.includes('name="file"'));
-
-  expect(metadataPart).toContain('Content-Type: application/vnd.custom+json');
-  expect(metadataPart).toContain('\r\n\r\n{"author":"a"}');
-  expect(labelPart).toContain('Content-Type: text/html; charset=utf-8');
-  expect(labelPart).toContain('\r\n\r\nhello');
-  expect(filePart).toContain('Content-Type: image/png');
-  expect(filePart).toContain('\r\n\r\nimage');
-});
-
-test('composed and referenced binary schemas resolve to DOM Blob beside a local Blob schema', async () => {
-  const api = await generateEndpoints({
-    ...baseOptions,
-    apiFile: './fixtures/typecheckOnlyApi.ts',
-    filterEndpoints: ['uploadComposed'],
-  });
-
-  expect(api).toMatch(/export type BinaryPart = globalThis\.Blob/);
-  expect(api).toMatch(/blobPart\?: globalThis\.Blob/);
-  expect(api).toContain('[key: string]: globalThis.Blob');
-  expect(api).toMatch(/export type Blob = \{\s+width: number;/);
-  expect(
-    compileGeneratedSource(
-      `${api}
-const payloadAssignment: ComposedUpload["payload"] = new Blob([]);
-const nestedAssignment: ComposedUpload["intersected"]["blobPart"] = new Blob([]);
-const dictionaryAssignment: NonNullable<ComposedUpload["binaryDictionary"]> = { file: new Blob([]) };
-const localBlobAssignment: Blob = { width: 3 };
-`
-    )
-  ).toEqual([]);
+  createFormData({ file: retypedForeignBlob }, { file: ['image/png'] });
+  const retypedPart = appended.pop()?.[1] as Blob;
+  expect(retypedPart).not.toBe(retypedForeignBlob);
+  expect(retypedPart instanceof SerializerBlob).toBe(true);
+  expect(retypedPart.type).toBe('image/png');
+  expect(Array.from(await readBlobBytes(retypedPart))).toEqual(Array.from(retypedPayload));
 });

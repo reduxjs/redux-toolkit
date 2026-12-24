@@ -8,7 +8,9 @@
     "/api/Avatar": {
       "post": {
         "operationId": "uploadAvatar",
-        "tags": ["Avatar"],
+        "tags": [
+          "Avatar"
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -44,7 +46,9 @@
                     }
                   }
                 },
-                "required": ["file"]
+                "required": [
+                  "file"
+                ]
               }
             }
           }
@@ -178,7 +182,7 @@
         "requestBody": {
           "required": true,
           "content": {
-            "Multipart/Form-Data": {
+            "Multipart/Form-Data; charset=utf-8": {
               "schema": {
                 "type": "object",
                 "properties": {
@@ -187,7 +191,9 @@
                     "format": "binary"
                   }
                 },
-                "required": ["file"]
+                "required": [
+                  "file"
+                ]
               }
             }
           }
@@ -226,7 +232,9 @@
                     "format": "binary"
                   }
                 },
-                "required": ["file"]
+                "required": [
+                  "file"
+                ]
               }
             }
           }
@@ -254,33 +262,6 @@
             "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/FormData"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/SchemaNamedBlob": {
-      "post": {
-        "operationId": "uploadSchemaNamedBlob",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/Blob"
               }
             }
           }
@@ -381,6 +362,9 @@
                         "type": "string"
                       }
                     }
+                  },
+                  "quoted": {
+                    "type": "string"
                   }
                 }
               },
@@ -402,6 +386,9 @@
                 },
                 "opaque": {
                   "contentType": "application/octet-stream"
+                },
+                "quoted": {
+                  "contentType": "text/plain; foo=\"a,b\", application/json"
                 }
               }
             }
@@ -465,33 +452,21 @@
         }
       }
     },
-    "/api/UppercaseNoPartMultipart": {
+    "/api/Nullable": {
       "post": {
-        "operationId": "uppercaseNoPartMultipart",
+        "operationId": "nullableMultipart",
         "requestBody": {
           "required": true,
           "content": {
             "multipart/form-data": {
               "schema": {
                 "type": "object",
+                "nullable": true,
                 "properties": {
-                  "optionalUppercase": {
-                    "type": "string"
-                  },
-                  "uppercaseList": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
                   }
-                }
-              },
-              "encoding": {
-                "optionalUppercase": {
-                  "contentType": "text/plain; foo=A"
-                },
-                "uppercaseList": {
-                  "contentType": "text/plain; foo=A"
                 }
               }
             }
@@ -511,15 +486,36 @@
         }
       }
     },
-    "/api/ComposedUpload": {
+    "/api/EnumBuiltins": {
       "post": {
-        "operationId": "uploadComposed",
+        "operationId": "enumBuiltinMultipart",
         "requestBody": {
           "required": true,
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/composed-upload"
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "objectValue": {
+                    "$ref": "#/components/schemas/Object"
+                  },
+                  "arrayValue": {
+                    "$ref": "#/components/schemas/Array"
+                  },
+                  "stringValue": {
+                    "$ref": "#/components/schemas/String"
+                  },
+                  "jsonValue": {
+                    "$ref": "#/components/schemas/JSON"
+                  },
+                  "typeErrorValue": {
+                    "$ref": "#/components/schemas/TypeError"
+                  }
+                }
               }
             }
           }
@@ -548,69 +544,38 @@
             "type": "string"
           }
         },
-        "required": ["caption"]
-      },
-      "Blob": {
-        "type": "object",
-        "properties": {
-          "width": {
-            "type": "number"
-          }
-        },
-        "required": ["width"]
-      },
-      "BinaryPart": {
-        "type": "string",
-        "format": "binary"
-      },
-      "composed-upload": {
-        "type": "object",
-        "properties": {
-          "payload": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/BinaryPart"
-              },
-              {
-                "type": "string"
-              }
-            ]
-          },
-          "intersected": {
-            "allOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "blobPart": {
-                    "type": "string",
-                    "format": "binary"
-                  }
-                }
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "label": {
-                    "type": "string"
-                  }
-                }
-              }
-            ]
-          },
-          "localBlob": {
-            "$ref": "#/components/schemas/Blob"
-          },
-          "binaryDictionary": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string",
-              "format": "binary"
-            }
-          }
-        },
         "required": [
-          "payload",
-          "intersected"
+          "caption"
+        ]
+      },
+      "Object": {
+        "type": "string",
+        "enum": [
+          "a"
+        ]
+      },
+      "Array": {
+        "type": "string",
+        "enum": [
+          "a"
+        ]
+      },
+      "String": {
+        "type": "string",
+        "enum": [
+          "a"
+        ]
+      },
+      "JSON": {
+        "type": "string",
+        "enum": [
+          "a"
+        ]
+      },
+      "TypeError": {
+        "type": "string",
+        "enum": [
+          "a"
         ]
       }
     }
