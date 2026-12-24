@@ -305,6 +305,27 @@ describe('fetchBaseQuery', () => {
       },
     )
 
+    it('leaves a response as text when only a content-type parameter ends in +json', async () => {
+      server.use(
+        http.get(
+          'https://example.com/success',
+          () =>
+            new HttpResponse('plain text', {
+              headers: { 'content-type': 'text/plain; name=export+json' },
+            }),
+          { once: true },
+        ),
+      )
+
+      const res = await baseQuery(
+        { url: '/success', responseHandler: 'content-type' },
+        commonBaseQueryApi,
+        {},
+      )
+
+      expect(res.data).toBe('plain text')
+    })
+
     it('leaves a +json response as text when a custom isJsonContentType rejects it', async () => {
       server.use(
         http.get(

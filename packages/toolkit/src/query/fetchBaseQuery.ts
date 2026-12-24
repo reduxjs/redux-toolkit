@@ -48,7 +48,7 @@ const defaultIsJsonContentType = (headers: Headers) =>
 
 // `+json` types such as `application/problem+json` hold JSON (RFC 6839)
 const hasJsonSuffix = (headers: Headers) =>
-  /\+json\s*(;|$)/i.test(headers.get('content-type') || '')
+  /^[^;]*\+json\s*(;|$)/i.test(headers.get('content-type') || '')
 
 const isTimeoutError = (error: unknown) =>
   (error instanceof Error ||
