@@ -20,6 +20,15 @@ function wrapInAddCaseExpression(
   )
 }
 
+// A spread has no `addCase` equivalent, so objects that contain one are left
+// for the user to convert, instead of losing the spread reducers
+function hasSpread(defNode: ObjectExpression) {
+  return defNode.properties.some(
+    (property) =>
+      property.type === 'SpreadElement' || property.type === 'SpreadProperty'
+  )
+}
+
 export function reducerPropsToBuilderExpression(
   j: JSCodeshift,
   defNode: ObjectExpression
@@ -36,22 +45,20 @@ export function reducerPropsToBuilderExpression(
         break
       }
       case 'ObjectProperty': {
-        const { key } = property
+        const { key, value } = property
 
-        switch (property.value.type) {
+        switch (value.type) {
           case 'ArrowFunctionExpression':
           case 'FunctionExpression': {
-            const { params, body } = property.value
+            const { params, body } = value
             if (body) {
               addCaseArgs = [key, j.arrowFunctionExpression(params, body)]
             }
             break
           }
-          case 'Identifier':
-          case 'MemberExpression': {
-            const { value } = property
-            addCaseArgs = [key, value]
-            break
+          default: {
+            // `addCase` accepts any expression that evaluates to a reducer
+            addCaseArgs = [key, value as ExpressionKind]
           }
         }
       }
@@ -84,7 +91,8 @@ const transform: Transform = (file, api) => {
           p.type === 'ObjectProperty' &&
           p.key.type === 'Identifier' &&
           p.key.name === 'extraReducers' &&
-          p.value.type === 'ObjectExpression'
+          p.value.type === 'ObjectExpression' &&
+          !hasSpread(p.value)
       )
     })
     .forEach((path) => {

@@ -4,6 +4,8 @@ Rewrites uses of the "object" syntax for Redux Toolkit's `createReducer` API to 
 
 Should work with both JS and TS files.
 
+An object that contains a spread (`...sharedReducers`) is left as it is, because the builder has no equivalent for it. Convert those by hand.
+
 ## Usage
 
 ```bash

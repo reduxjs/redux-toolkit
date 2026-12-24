@@ -20,6 +20,10 @@ function creatorCall(j: JSCodeshift, ...rest: CreatorCallRestArguments) {
   )
 }
 
+/**
+ * Returns `undefined` if any reducer can not be converted, so that the slice is
+ * left as it is instead of losing that reducer.
+ */
 export function reducerPropsToBuilderExpression(
   j: JSCodeshift,
   defNode: ObjectExpression
@@ -58,8 +62,9 @@ export function reducerPropsToBuilderExpression(
                       params,
                       body
                     )
+                    break
                   }
-                  break
+                  return undefined
                 }
                 case 'ObjectProperty': {
                   const { key, value } = objProp
@@ -82,9 +87,12 @@ export function reducerPropsToBuilderExpression(
                     finalExpression
                   ) {
                     preparedReducerParams[key.name] = finalExpression
+                    break
                   }
-                  break
+                  return undefined
                 }
+                default:
+                  return undefined
               }
             }
 
@@ -123,7 +131,10 @@ export function reducerPropsToBuilderExpression(
       }
     }
     if (!finalProp) {
-      continue
+      return undefined
+    }
+    if ('computed' in property) {
+      finalProp.computed = property.computed
     }
     returnedObject.properties.push(finalProp)
   }
@@ -156,25 +167,27 @@ const transform: Transform = (file, api) => {
     })
     .forEach((path) => {
       const createSliceArgsObject = path.node.arguments[0] as ObjectExpression
+      const properties: ObjectExpression['properties'] = []
+      for (const p of createSliceArgsObject.properties) {
+        if (
+          p.type === 'ObjectProperty' &&
+          p.key.type === 'Identifier' &&
+          p.key.name === 'reducers' &&
+          p.value.type === 'ObjectExpression'
+        ) {
+          const expressionStatement = reducerPropsToBuilderExpression(
+            j,
+            p.value
+          )
+          if (!expressionStatement) return
+          properties.push(j.objectProperty(p.key, expressionStatement))
+        } else {
+          properties.push(p)
+        }
+      }
       j(path).replaceWith(
         j.callExpression(j.identifier('createSlice'), [
-          j.objectExpression(
-            createSliceArgsObject.properties.map((p) => {
-              if (
-                p.type === 'ObjectProperty' &&
-                p.key.type === 'Identifier' &&
-                p.key.name === 'reducers' &&
-                p.value.type === 'ObjectExpression'
-              ) {
-                const expressionStatement = reducerPropsToBuilderExpression(
-                  j,
-                  p.value
-                )
-                return j.objectProperty(p.key, expressionStatement)
-              }
-              return p
-            })
-          )
+          j.objectExpression(properties)
         ])
       )
     })
