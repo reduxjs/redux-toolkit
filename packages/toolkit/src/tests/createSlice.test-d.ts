@@ -426,6 +426,27 @@ describe('type tests', () => {
     })
   })
 
+  test('builder callback for respondTo', () => {
+    const increment = createAction<number>('increment')
+
+    createSlice({
+      name: 'test',
+      initialState: 0,
+      reducers: {},
+      respondTo: (builder) => {
+        expectTypeOf(builder).toEqualTypeOf<ActionReducerMapBuilder<number>>()
+
+        builder.addCase(increment, (state, action) => {
+          expectTypeOf(state).toBeNumber()
+
+          expectTypeOf(action.payload).toBeNumber()
+
+          return state + action.payload
+        })
+      },
+    })
+  })
+
   test('wrapping createSlice should be possible', () => {
     interface GenericState<T> {
       data?: T
