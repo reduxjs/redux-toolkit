@@ -34,7 +34,7 @@ node ./bin/cli.mjs createReducerBuilder path/of/files/ or/some**/*glob.js
 
 <a id="basic-ts">**basic-ts**</a>
 
-**Input** (<small>[basic-ts.input.ts](transforms\createReducerBuilder__testfixtures__\basic-ts.input.ts)</small>):
+**Input** (<small>[basic-ts.input.ts](./__testfixtures__/basic-ts.input.ts)</small>):
 
 ```ts
 createReducer(initialState, {
@@ -50,7 +50,7 @@ createReducer(initialState, {
 })
 ```
 
-**Output** (<small>[basic-ts.output.ts](transforms\createReducerBuilder__testfixtures__\basic-ts.output.ts)</small>):
+**Output** (<small>[basic-ts.output.ts](./__testfixtures__/basic-ts.output.ts)</small>):
 
 ```ts
 createReducer(initialState, (builder) => {
@@ -76,7 +76,7 @@ createReducer(initialState, (builder) => {
 
 <a id="basic">**basic**</a>
 
-**Input** (<small>[basic.input.js](transforms\createReducerBuilder__testfixtures__\basic.input.js)</small>):
+**Input** (<small>[basic.input.js](./__testfixtures__/basic.input.js)</small>):
 
 ```js
 createReducer(initialState, {
@@ -111,7 +111,7 @@ createReducer(initialState, {
 })
 ```
 
-**Output** (<small>[basic.output.js](transforms\createReducerBuilder__testfixtures__\basic.output.js)</small>):
+**Output** (<small>[basic.output.js](./__testfixtures__/basic.output.js)</small>):
 
 ```js
 createReducer(initialState, (builder) => {
