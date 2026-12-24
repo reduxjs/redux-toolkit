@@ -53,8 +53,10 @@ const v3DocCache: Record<string, OpenAPIV3.Document> = {};
  * Merges bracketed parameters such as `filter[name]` and `filter[age]`
  * into a single `deepObject` parameter whose schema carries one property
  * per bracketed key. Parameters without brackets, `name[]` array
- * parameters, and bracketed parameters whose base name is also declared
- * as a plain parameter in the same location are passed through untouched.
+ * parameters, parameters with more than one pair of brackets such as
+ * `filter[age][gte]`, and bracketed parameters whose base name is also
+ * declared as a plain parameter in the same location are passed through
+ * untouched.
  *
  * @param params - The parameters to merge.
  * @returns The parameters, with bracketed ones merged into `deepObject` parameters.
@@ -66,9 +68,10 @@ function supportDeepObjects(params: OpenAPIV3.ParameterObject[]): OpenAPIV3.Para
   const merged: Record<string, any> = {};
   const paramKeys = new Set(params.map((p) => `${p.in}:${p.name}`));
   for (const p of params) {
-    const m = /^(.+?)\[(.*?)\]/.exec(p.name);
-    // leave `name[]` array params, and `name[prop]` params that would clash with a plain `name` param, unmerged
-    if (!m || !m[2] || paramKeys.has(`${p.in}:${m[1]}`)) {
+    // only `name[prop]` matches, so `name[]` array params and nested `name[prop][key]` params stay unmerged
+    const m = /^([^[\]]+)\[([^[\]]+)\]$/.exec(p.name);
+    // leave `name[prop]` params that would clash with a plain `name` param unmerged
+    if (!m || paramKeys.has(`${p.in}:${m[1]}`)) {
       res.push(p);
       continue;
     }

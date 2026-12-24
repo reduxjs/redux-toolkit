@@ -921,6 +921,23 @@ describe('query parameters', () => {
     expect(api).toContain('"price[gt]": queryArg["price[gt]"],');
     expect(api).toContain('"price[lt]": queryArg["price[lt]"],');
   });
+
+  it('should keep every param whose name has more than one pair of brackets', async () => {
+    const api = await generateEndpoints({
+      apiFile: './fixtures/emptyApi.ts',
+      schemaFile: resolve(__dirname, 'fixtures/bracketQueryParams.json'),
+      filterEndpoints: ['getOrders'],
+    });
+
+    expect(api).toContain('"filter[price][gte]": queryArg["filter[price][gte]"],');
+    expect(api).toContain('"filter[price][lte]": queryArg["filter[price][lte]"],');
+    expect(api).toContain('"filter[tags][]": queryArg["filter[tags][]"],');
+    expect(api).toMatch(/"filter\[price\]\[gte\]"\?: number;/);
+    expect(api).toMatch(/"filter\[price\]\[lte\]"\?: number;/);
+    expect(api).toMatch(/"filter\[tags\]\[\]"\?: string\[\];/);
+    expect(api).toContain('filter: queryArg.filter,');
+    expect(api).toMatch(/filter\?: \{\s*name\?: string;\s*\}/);
+  });
 });
 
 describe('regex constants', () => {
