@@ -552,6 +552,18 @@ it('falls back to the `title` parameter for the body parameter name when no othe
   expect(api).toMatchSnapshot();
 });
 
+test('uses brackets to access a body whose name starts with a digit', async () => {
+  const api = await generateEndpoints({
+    apiFile: './fixtures/emptyApi.ts',
+    schemaFile: resolve(__dirname, 'fixtures/body-name-with-leading-digit.json'),
+  });
+  expect(api).toContain('body: queryArg["2FaRequest"]');
+  expect(api).toContain('"2FaRequest"?: ComponentsSchemas2FaRequest;');
+  // name taken from the `title` of an inline schema
+  expect(api).toContain('body: queryArg["3DsRequest"]');
+  expect(api).toMatch(/"3DsRequest"\?: \{/);
+});
+
 test('descriptions containing `*/` do not close the generated comments early', async () => {
   const api = await generateEndpoints({
     apiFile: './fixtures/emptyApi.ts',
