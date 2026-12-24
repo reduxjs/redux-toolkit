@@ -205,6 +205,17 @@ export type UseQuerySubscriptionOptions<
    * If you specify this option alongside `skip: true`, this **will not be evaluated** until `skip` is false.
    */
   refetchOnMountOrArgChange?: boolean | number
+  /**
+   * Defaults to `false`. When `true`, abort the previous in-flight request
+   * when the query arg changes or when the hook transitions to `skip`.
+   * Useful for typeahead / filter inputs where an earlier request's result
+   * will be discarded anyway.
+   *
+   * This is hook-local — it affects only the request started by this hook
+   * instance. If another component is subscribed to the same cache entry, that
+   * shared request will also be aborted.
+   */
+  abortPrevious?: boolean
 }
 
 /**
@@ -913,6 +924,17 @@ export type UseInfiniteQuerySubscriptionOptions<
    * It can be overridden on a per-call basis using the `refetch()` method.
    */
   refetchCachedPages?: boolean
+  /**
+   * Defaults to `false`. When `true`, abort the previous in-flight request
+   * when the query arg changes or when the hook transitions to `skip`.
+   * Useful for typeahead / filter inputs where an earlier request's result
+   * will be discarded anyway.
+   *
+   * This is hook-local — it affects only the request started by this hook
+   * instance. If another component is subscribed to the same cache entry, that
+   * shared request will also be aborted.
+   */
+  abortPrevious?: boolean
 }
 
 export type TypedUseInfiniteQuerySubscription<
@@ -1794,11 +1816,12 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       refetchOnReconnect,
       refetchOnFocus,
       refetchOnMountOrArgChange,
+      abortPrevious = false,
       skip = false,
       pollingInterval = 0,
       skipPollingIfUnfocused = false,
       ...rest
-    }: UseQuerySubscriptionOptions = {},
+    }: UseQuerySubscriptionOptions & UseInfiniteQuerySubscriptionOptions<any> = {},
   ) {
     const { initiate } = api.endpoints[endpointName] as ApiEndpointQuery<
       QueryDefinition<any, any, any, any, any>,
@@ -1850,6 +1873,7 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       }
 
       if (stableArg === skipToken) {
+        if (abortPrevious) lastPromise?.abort()
         lastPromise?.unsubscribe()
         promiseRef.current = undefined
         return
@@ -1858,6 +1882,7 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       const lastSubscriptionOptions = promiseRef.current?.subscriptionOptions
 
       if (!lastPromise || lastPromise.arg !== stableArg) {
+        if (abortPrevious) lastPromise?.abort()
         lastPromise?.unsubscribe()
         const promise = dispatch(
           initiate(stableArg, {
@@ -1886,6 +1911,7 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       stableInitialPageParam,
       stableRefetchCachedPages,
       endpointName,
+      abortPrevious,
     ])
 
     return [promiseRef, dispatch, initiate, stableSubscriptionOptions] as const

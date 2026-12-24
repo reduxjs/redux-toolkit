@@ -5008,3 +5008,171 @@ describe('skip behavior', () => {
     })
   })
 })
+
+describe('abortPrevious', () => {
+  it('aborts the previous in-flight query when arg changes', async () => {
+    const abortSignals: Record<number, AbortSignal> = {}
+    const abortApi = createApi({
+      baseQuery: fetchBaseQuery({ baseUrl: 'https://example.com' }),
+      endpoints: (build) => ({
+        item: build.query<string, number>({
+          queryFn: async (arg, { signal }) => {
+            abortSignals[arg] = signal
+            await new Promise<void>((resolve, reject) => {
+              const t = setTimeout(resolve, 5000)
+              signal.addEventListener('abort', () => {
+                clearTimeout(t)
+                reject(new Error('Aborted'))
+              })
+            })
+            return { data: `data-${arg}` }
+          },
+          keepUnusedDataFor: 60,
+        }),
+      }),
+    })
+    const storeRef = setupApiStore(abortApi, undefined, {
+      withoutTestLifecycles: true,
+    })
+
+    const { rerender } = renderHook(
+      ({ id }: { id: number }) =>
+        abortApi.endpoints.item.useQuery(id, { abortPrevious: true }),
+      { wrapper: storeRef.wrapper, initialProps: { id: 1 } },
+    )
+
+    await waitFor(() =>
+      expect(abortSignals[1]).toBeDefined(),
+    )
+    expect(abortSignals[1]!.aborted).toBe(false)
+
+    rerender({ id: 2 })
+
+    await waitFor(() => expect(abortSignals[1]!.aborted).toBe(true))
+    await waitFor(() => expect(abortSignals[2]).toBeDefined())
+
+    await act(async () => {
+      await delay(110)
+    })
+    expect(abortSignals[2]!.aborted).toBe(false)
+  })
+
+  it('does not abort when abortPrevious is false', async () => {
+    const abortSignals: Record<number, AbortSignal> = {}
+    const abortApi = createApi({
+      baseQuery: fetchBaseQuery({ baseUrl: 'https://example.com' }),
+      endpoints: (build) => ({
+        item: build.query<string, number>({
+          queryFn: async (arg, { signal }) => {
+            abortSignals[arg] = signal
+            await new Promise<void>((resolve, reject) => {
+              const t = setTimeout(resolve, 5000)
+              signal.addEventListener('abort', () => {
+                clearTimeout(t)
+                reject(new Error('Aborted'))
+              })
+            })
+            return { data: `data-${arg}` }
+          },
+          keepUnusedDataFor: 60,
+        }),
+      }),
+    })
+    const storeRef = setupApiStore(abortApi, undefined, {
+      withoutTestLifecycles: true,
+    })
+
+    const { rerender } = renderHook(
+      ({ id }: { id: number }) => abortApi.endpoints.item.useQuery(id),
+      { wrapper: storeRef.wrapper, initialProps: { id: 1 } },
+    )
+
+    await waitFor(() => expect(abortSignals[1]).toBeDefined())
+    rerender({ id: 2 })
+    await waitFor(() => expect(abortSignals[2]).toBeDefined())
+    await act(async () => {
+      await delay(50)
+    })
+    expect(abortSignals[1]!.aborted).toBe(false)
+  })
+
+  it('aborts when transitioning to skip', async () => {
+    const abortSignals: Record<number, AbortSignal> = {}
+    const abortApi = createApi({
+      baseQuery: fetchBaseQuery({ baseUrl: 'https://example.com' }),
+      endpoints: (build) => ({
+        item: build.query<string, number>({
+          queryFn: async (arg, { signal }) => {
+            abortSignals[arg] = signal
+            await new Promise<void>((resolve, reject) => {
+              const t = setTimeout(resolve, 5000)
+              signal.addEventListener('abort', () => {
+                clearTimeout(t)
+                reject(new Error('Aborted'))
+              })
+            })
+            return { data: `data-${arg}` }
+          },
+          keepUnusedDataFor: 60,
+        }),
+      }),
+    })
+    const storeRef = setupApiStore(abortApi, undefined, {
+      withoutTestLifecycles: true,
+    })
+
+    const { rerender } = renderHook(
+      ({ id, skip }: { id: number; skip?: boolean }) =>
+        abortApi.endpoints.item.useQuery(id, {
+          skip,
+          abortPrevious: true,
+        }),
+      { wrapper: storeRef.wrapper, initialProps: { id: 1 } },
+    )
+
+    await waitFor(() => expect(abortSignals[1]).toBeDefined())
+    rerender({ id: 1, skip: true })
+    await waitFor(() => expect(abortSignals[1]!.aborted).toBe(true))
+  })
+
+  it('aborts for useInfiniteQuery on arg change', async () => {
+    const abortSignals: Record<string, AbortSignal> = {}
+    const infApi = createApi({
+      baseQuery: fetchBaseQuery({ baseUrl: 'https://example.com' }),
+      endpoints: (build) => ({
+        inf: build.infiniteQuery<string, string, number>({
+          infiniteQueryOptions: {
+            initialPageParam: 0,
+            getNextPageParam: (_lastPage, _allPages, lastPageParam) => lastPageParam + 1,
+          },
+          queryFn: async ({ queryArg }, { signal }) => {
+            abortSignals[queryArg] = signal
+            await new Promise<void>((resolve, reject) => {
+              const t = setTimeout(resolve, 5000)
+              signal.addEventListener('abort', () => {
+                clearTimeout(t)
+                reject(new Error('Aborted'))
+              })
+            })
+            return { data: `data-${queryArg}` }
+          },
+          keepUnusedDataFor: 60,
+        }),
+      }),
+    })
+    const storeRef = setupApiStore(infApi, undefined, {
+      withoutTestLifecycles: true,
+    })
+
+    const { rerender } = renderHook(
+      ({ arg }: { arg: string }) =>
+        infApi.endpoints.inf.useInfiniteQuery(arg, { abortPrevious: true }),
+      { wrapper: storeRef.wrapper, initialProps: { arg: 'fire' } },
+    )
+
+    await waitFor(() => expect(abortSignals['fire']).toBeDefined())
+    rerender({ arg: 'water' })
+    await waitFor(() => expect(abortSignals['fire']!.aborted).toBe(true))
+    await waitFor(() => expect(abortSignals['water']).toBeDefined())
+  })
+})
