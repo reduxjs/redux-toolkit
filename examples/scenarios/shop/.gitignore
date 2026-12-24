@@ -1,0 +1,8 @@
+node_modules
+.output
+.output-docs
+dist
+.nitro
+.tanstack
+test-results
+playwright-report

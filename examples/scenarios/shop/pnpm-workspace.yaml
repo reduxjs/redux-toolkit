@@ -1,0 +1,7 @@
+# Makes this app its own workspace root, separate from the repo's.
+packages: []
+allowBuilds:
+  esbuild: true
+minimumReleaseAgeExclude:
+  - '@vitejs/plugin-react@6.4.0'
+  - immer@11.2.26

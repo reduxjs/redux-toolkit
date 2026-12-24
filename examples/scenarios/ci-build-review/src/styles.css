@@ -1,0 +1,55 @@
+body {
+  margin: 0;
+  font:
+    14px/1.4 system-ui,
+    sans-serif;
+}
+main {
+  display: grid;
+  grid-template: auto 1fr / 1fr 1fr;
+  gap: 12px;
+  height: 100vh;
+  padding: 12px;
+  box-sizing: border-box;
+}
+header {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 12px;
+}
+section {
+  border: 1px solid #ccc;
+  padding: 12px;
+  min-height: 0;
+  overflow: auto;
+}
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.row {
+  display: flex;
+  justify-content: space-between;
+  height: 40px;
+  align-items: center;
+  border-bottom: 1px solid #eee;
+  color: inherit;
+  text-decoration: none;
+}
+.row[aria-current='page'] {
+  background: #e6f0ff;
+}
+.pending {
+  opacity: 0.5;
+}
+.skeleton {
+  color: #888;
+}
+[role='dialog'] {
+  position: fixed;
+  inset: 20% 25%;
+  background: white;
+  border: 1px solid #333;
+  padding: 16px;
+}

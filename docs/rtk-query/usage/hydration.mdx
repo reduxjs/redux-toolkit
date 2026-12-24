@@ -1,0 +1,772 @@
+---
+id: hydration
+title: Hydration
+sidebar_label: Hydration
+hide_title: true
+description: 'RTK Query > Usage > Hydration: moving cached query data between stores'
+---
+
+&nbsp;
+
+# Hydration
+
+## Overview
+
+`api.util.dehydrate` copies the query cache of one store into a payload. `api.util.hydrate` writes that payload into the cache of another store. Together they let you:
+
+- fetch data on a server and have it already in the cache when the client renders
+- save the cache in the browser and restore it on the next visit
+- fill the cache from data that another backend wrote into the page
+
+Both are thunks, so you dispatch them:
+
+```ts no-transpile
+const payload = serverStore.dispatch(api.util.dehydrate())
+
+clientStore.dispatch(api.util.hydrate(payload))
+```
+
+A hydrated entry behaves like one the client fetched itself. Hooks read it without sending a request, and refetching, tag invalidation and `updateQueryData` all work on it.
+
+### When you don't need it
+
+- **The data is read once and never refetched or updated.** Pass it as props.
+- **The page is private and a loading state is fine.** Let the client fetch. This is less code and sends nothing extra in the HTML.
+
+:::warning Everything in the payload is visible to the user
+`dehydrate` sends every finished query in the store by default, including ones the server only used for its own checks. Use `shouldDehydrateQuery` to leave those out.
+:::
+
+## How it works
+
+1. **Create a new store for each request** on the server. A store shared between requests leaks one user's data to another.
+2. **Fetch** by dispatching `initiate` for each query the page needs.
+3. **Wait** for those requests. `dehydrate` leaves out queries that are still running, and does not warn about it.
+4. **Dispatch `dehydrate`** and send the result to the client.
+5. **Dispatch `hydrate`** on the client _before_ the components that read those queries render.
+
+The server also needs the data in the store it renders with. If that is a different store from the one that fetched, hydrate it too. The Next.js examples below do this by hydrating in a component, which runs in both places.
+
+A payload looks like this:
+
+```ts no-transpile
+{
+  version: 1,
+  reducerPath: 'api',
+  queries: [
+    {
+      endpointName: 'getPost',
+      originalArgs: 5,
+      status: 'fulfilled',
+      data: { id: 5, title: 'Hello' },
+      startedTimeStamp: 1766448000000,
+      fulfilledTimeStamp: 1766448000120,
+    },
+  ],
+}
+```
+
+It is plain data, except when you [send pending queries](#streaming-pending-queries), which are promises. Mutations and subscriptions are not included. `data` is the final cached value, so `transformResponse` does not run on it again.
+
+## Where to call `hydrate`
+
+**Call `hydrate` before the first component that reads the data renders.** If you call it later, the component has already started its own request, and `hydrate` skips any query that has a request running. You then see the request in the browser's network panel, and the server's data is dropped without a warning.
+
+| Where                                                  | Works?                                                   |
+| ------------------------------------------------------ | -------------------------------------------------------- |
+| Before `createRoot().render()` or `hydrateRoot()`      | Yes                                                      |
+| In a router's own hydration step                       | Yes, if the router runs it before rendering              |
+| During the render of a parent of the reading component | Yes                                                      |
+| In a `useEffect` in a parent component                 | No. Child effects run first, so the children fetch first |
+| After rendering                                        | No                                                       |
+
+The same applies to data that several parts of the page share. If a header reads `getCurrentUser`, hydrate that query in the layout above the header, not in the page below it.
+
+### Shared setup
+
+The framework examples use this API and store:
+
+```ts no-transpile title="lib/api.ts"
+import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react'
+
+export type Post = { id: number; title: string }
+
+export const api = createApi({
+  // Must be an absolute URL if the server also sends requests with this API
+  baseQuery: fetchBaseQuery({ baseUrl: 'https://example.com/api/' }),
+  endpoints: (build) => ({
+    getPost: build.query<Post, number>({
+      query: (id) => `posts/${id}`,
+    }),
+    getPosts: build.query<Post[], void>({
+      query: () => 'posts',
+    }),
+  }),
+})
+```
+
+```ts no-transpile title="lib/store.ts"
+import { configureStore } from '@reduxjs/toolkit'
+import { api } from './api'
+
+export const makeStore = () =>
+  configureStore({
+    reducer: { [api.reducerPath]: api.reducer },
+    middleware: (getDefaultMiddleware) =>
+      getDefaultMiddleware().concat(api.middleware),
+  })
+
+export type AppStore = ReturnType<typeof makeStore>
+export type AppDispatch = AppStore['dispatch']
+```
+
+### Next.js App Router
+
+A Server Component fetches the data and passes a payload to a Client Component, which hydrates while it renders. The Server Component doesn't need a store: it can [write the payload by hand](#writing-a-payload-by-hand) and import only the _type_ of `api`.
+
+Create the store in a Client Component, in the root layout:
+
+```tsx no-transpile title="app/StoreProvider.tsx"
+'use client'
+
+import { useState, type ReactNode } from 'react'
+import { Provider } from 'react-redux'
+import { makeStore } from '../lib/store'
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  // One store per request on the server, and one per page load in the browser
+  const [store] = useState(makeStore)
+  return <Provider store={store}>{children}</Provider>
+}
+```
+
+Add a component that hydrates during render:
+
+```tsx no-transpile title="app/HydrateApi.tsx"
+'use client'
+
+import { useMemo, type ReactNode } from 'react'
+import { useDispatch } from 'react-redux'
+import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { api } from '../lib/api'
+import type { AppDispatch } from '../lib/store'
+
+export function HydrateApi({
+  payload,
+  children,
+}: {
+  payload: DehydratedStateFromApi<typeof api>
+  children: ReactNode
+}) {
+  const dispatch = useDispatch<AppDispatch>()
+  // Not an effect: this has to run before `children` render
+  // highlight-next-line
+  useMemo(() => dispatch(api.util.hydrate(payload)), [dispatch, payload])
+  return children
+}
+```
+
+`useMemo` runs again when a navigation or `router.refresh()` brings a new payload. React may also run it more than once for the same payload. That is safe as long as the entries have timestamps, because `hydrate` skips entries that are not newer than the cache.
+
+Then fetch in the page:
+
+```tsx no-transpile title="app/posts/[id]/page.tsx"
+import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import type { api } from '../../../lib/api'
+import { fetchPost } from '../../../lib/fetchPost'
+import { HydrateApi } from '../../HydrateApi'
+import { PostDetails } from './PostDetails'
+
+export default async function PostPage({
+  params,
+}: {
+  params: Promise<{ id: string }>
+}) {
+  const id = Number((await params).id)
+  const post = await fetchPost(id)
+
+  // highlight-start
+  const payload: DehydratedStateFromApi<typeof api> = {
+    version: 1,
+    reducerPath: 'api',
+    queries: [
+      {
+        endpointName: 'getPost',
+        originalArgs: id,
+        status: 'fulfilled',
+        data: post,
+        fulfilledTimeStamp: Date.now(),
+      },
+    ],
+  }
+  // highlight-end
+
+  return (
+    <HydrateApi payload={payload}>
+      <PostDetails id={id} />
+    </HydrateApi>
+  )
+}
+```
+
+```tsx no-transpile title="app/posts/[id]/PostDetails.tsx"
+'use client'
+
+import { api } from '../../../lib/api'
+
+export function PostDetails({ id }: { id: number }) {
+  const { data: post, isLoading } = api.useGetPostQuery(id)
+  if (isLoading) return <p>Loading...</p>
+  return <h1>{post?.title}</h1>
+}
+```
+
+`fetchPost` stands for however your server loads a post. Its result must match what the endpoint would have cached.
+
+Props sent to a Client Component [can include](https://react.dev/reference/rsc/use-client#serializable-types) plain objects, `undefined`, `Date`, `Map`, `Set` and promises, but not class instances or functions.
+
+:::note
+If you cache the fetch with `"use cache"`, take the timestamp inside the cached function and return it with the data. Otherwise old data is marked as new. With Cache Components enabled, Next.js also [reports an error](https://nextjs.org/docs/messages/next-prerender-current-time) for `Date.now()` in a Server Component that runs before any request data is read.
+:::
+
+### Next.js Pages Router
+
+Fetch and dehydrate in `getServerSideProps`:
+
+```tsx no-transpile title="pages/posts/[id].tsx"
+import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import type { GetServerSideProps } from 'next'
+import { useRouter } from 'next/router'
+import { api } from '../../lib/api'
+import { makeStore } from '../../lib/store'
+
+type Props = { payload: DehydratedStateFromApi<typeof api> }
+
+export const getServerSideProps: GetServerSideProps<Props> = async ({
+  params,
+}) => {
+  const store = makeStore()
+  await store.dispatch(api.endpoints.getPost.initiate(Number(params?.id)))
+
+  // highlight-start
+  const payload = store.dispatch(api.util.dehydrate())
+  // Next.js throws on `undefined` in props, so remove those fields
+  return { props: { payload: JSON.parse(JSON.stringify(payload)) } }
+  // highlight-end
+}
+
+export default function PostPage() {
+  const id = Number(useRouter().query.id)
+  const { data: post, isLoading } = api.useGetPostQuery(id)
+  if (isLoading) return <p>Loading...</p>
+  return <h1>{post?.title}</h1>
+}
+```
+
+Next.js only accepts [JSON values](https://nextjs.org/docs/pages/api-reference/functions/get-server-side-props) here, and throws on `undefined`. An endpoint without an argument has `originalArgs: undefined`, which is why the example passes the payload through `JSON.stringify`. `hydrate` accepts an entry with no `originalArgs`.
+
+Hydrate in `_app.tsx`, above every page:
+
+```tsx no-transpile title="pages/_app.tsx"
+import { useMemo, useState } from 'react'
+import type { AppProps } from 'next/app'
+import { Provider } from 'react-redux'
+import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { api } from '../lib/api'
+import { makeStore } from '../lib/store'
+
+type PageProps = { payload?: DehydratedStateFromApi<typeof api> }
+
+export default function App({ Component, pageProps }: AppProps<PageProps>) {
+  const [store] = useState(makeStore)
+  const { payload, ...rest } = pageProps
+  // highlight-start
+  useMemo(() => {
+    if (payload) return store.dispatch(api.util.hydrate(payload))
+  }, [store, payload])
+  // highlight-end
+
+  return (
+    <Provider store={store}>
+      <Component {...rest} />
+    </Provider>
+  )
+}
+```
+
+`getStaticProps` works the same way, but the data is as old as the build. See [Old data](#old-data). Pending queries can't be sent, because props can't contain promises.
+
+### TanStack Start
+
+TanStack Router has `dehydrate` and `hydrate` options. It calls `dehydrate` on the server after the loaders finish, and waits for `hydrate` in the browser before it renders:
+
+```tsx no-transpile title="src/router.tsx"
+import { createRouter } from '@tanstack/react-router'
+import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { Provider } from 'react-redux'
+import { api } from '../lib/api'
+import { makeStore } from '../lib/store'
+import { routeTree } from './routeTree.gen'
+
+export function getRouter() {
+  // `getRouter` runs once per request on the server
+  const store = makeStore()
+
+  return createRouter({
+    routeTree,
+    context: { store },
+    // highlight-start
+    dehydrate: () => {
+      const payload: object = store.dispatch(api.util.dehydrate())
+      return { rtkQuery: payload }
+    },
+    hydrate: ({ rtkQuery }) => {
+      const payload = rtkQuery as DehydratedStateFromApi<typeof api>
+      store.dispatch(api.util.hydrate(payload))
+    },
+    // highlight-end
+    Wrap: ({ children }) => <Provider store={store}>{children}</Provider>,
+  })
+}
+```
+
+The payload is typed as `object` because the router checks that the returned type is serializable, and rejects the payload's `unknown` errors.
+
+Declare the store in the root route's context:
+
+```tsx no-transpile title="src/routes/__root.tsx"
+import { createRootRouteWithContext } from '@tanstack/react-router'
+import type { AppStore } from '../../lib/store'
+
+export const Route = createRootRouteWithContext<{ store: AppStore }>()({
+  // component, head, and so on
+})
+```
+
+Fetch in loaders:
+
+```tsx no-transpile title="src/routes/posts.$postId.tsx"
+import { createFileRoute } from '@tanstack/react-router'
+import { api } from '../../lib/api'
+
+export const Route = createFileRoute('/posts/$postId')({
+  loader: async ({ context, params }) => {
+    // highlight-start
+    await context.store.dispatch(
+      api.endpoints.getPost.initiate(Number(params.postId), {
+        subscribe: false,
+      }),
+    )
+    // highlight-end
+  },
+  component: PostPage,
+})
+
+function PostPage() {
+  const { postId } = Route.useParams()
+  const { data: post, isLoading } = api.useGetPostQuery(Number(postId))
+  if (isLoading) return <p>Loading...</p>
+  return <h1>{post?.title}</h1>
+}
+```
+
+The payload is taken once, before the page renders. A query that first starts while a component renders is not in it, so start queries in loaders.
+
+### Restoring a saved cache in a client app
+
+In an app without a server, restore the cache before the first render:
+
+```tsx no-transpile title="src/main.tsx"
+import { createRoot } from 'react-dom/client'
+import { Provider } from 'react-redux'
+import { makeStore } from '../lib/store'
+import { App } from './App'
+import { restoreCache, saveCacheOnChange } from './persistCache'
+
+const store = makeStore()
+// highlight-next-line
+restoreCache(store)
+saveCacheOnChange(store)
+
+createRoot(document.getElementById('root')!).render(
+  <Provider store={store}>
+    <App />
+  </Provider>,
+)
+```
+
+```ts no-transpile title="src/persistCache.ts"
+import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { api } from '../lib/api'
+import type { AppStore } from '../lib/store'
+
+// Change this when the shape of any cached data changes
+const STORAGE_KEY = 'my-app-cache-v1'
+const MAX_AGE_MS = 24 * 60 * 60 * 1000
+
+export function restoreCache(store: AppStore) {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (!saved) return
+    const payload: DehydratedStateFromApi<typeof api> = JSON.parse(saved)
+    store.dispatch(
+      api.util.hydrate(payload, {
+        // Keep entries that no component has read yet for 10 minutes
+        retainFor: 600,
+        shouldHydrateQuery: (entry) =>
+          entry.status === 'fulfilled' &&
+          Date.now() - (entry.fulfilledTimeStamp ?? 0) < MAX_AGE_MS,
+      }),
+    )
+  } catch {
+    localStorage.removeItem(STORAGE_KEY)
+  }
+}
+
+export function saveCacheOnChange(store: AppStore) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  return store.subscribe(() => {
+    // Save at most once per second
+    timer ??= setTimeout(() => {
+      timer = undefined
+      const payload = store.dispatch(
+        api.util.dehydrate({
+          shouldDehydrateQuery: (entry) => entry.status === 'fulfilled',
+        }),
+      )
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
+      } catch {
+        // Storage is full or not available
+      }
+    }, 1000)
+  })
+}
+```
+
+Some details to plan for:
+
+- **The payload's `version` is the format version, not yours.** `hydrate` can't tell that your `Post` type changed. Change the storage key when it does.
+- **Restored entries that nothing reads are removed**, after 30 seconds or `keepUnusedDataFor`, whichever is longer. The next save then leaves them out. Raise `retainFor` if you want to keep them longer.
+- **Restored data is not refetched on its own.** Set `refetchOnMountOrArgChange` to show the saved data and refresh it. See [Old data](#old-data).
+- **Clear it on logout.** Dispatch `api.util.resetApiState()`, and the next save writes an empty payload.
+- **JSON changes some values.** A `Date` comes back as a string, for example.
+
+If your storage is asynchronous, such as IndexedDB, wait for it before calling `render`. To persist the whole Redux store instead of only RTK Query data, see [Persistence and Rehydration](./persistence-and-rehydration.mdx).
+
+## Streaming pending queries
+
+By default you wait for every query before sending the page. With `includePending: true`, `dehydrate` also includes queries that are still running, each with a promise for its result. The client joins that request instead of sending its own.
+
+```ts no-transpile
+const payload = store.dispatch(api.util.dehydrate({ includePending: true }))
+```
+
+This needs a transport that can send promises. React Server Components and TanStack Start can. JSON can't, so it doesn't work with the Next.js Pages Router or `localStorage`.
+
+In TanStack Start, pass `includePending: true` in the router's `dehydrate` option, and start the slow query in a loader without returning or awaiting it:
+
+```ts no-transpile
+loader: async ({ context, params }) => {
+  const { dispatch } = context.store
+  const id = Number(params.postId)
+
+  // Slow: start it, but don't wait
+  dispatch(api.endpoints.getComments.initiate(id, { subscribe: false }))
+
+  // Needed for the first HTML: wait
+  await dispatch(api.endpoints.getPost.initiate(id, { subscribe: false }))
+}
+```
+
+In the Next.js App Router, write the pending entry by hand. The promise must resolve to `{ data }` or `{ error }`:
+
+```tsx no-transpile title="app/streamed/[id]/page.tsx"
+import { Suspense } from 'react'
+import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import type { api } from '../../../lib/api'
+import { fetchPost } from '../../../lib/fetchPost'
+import { HydrateApi } from '../../HydrateApi'
+import { StreamedPost } from './StreamedPost'
+
+export default async function StreamedPostPage({
+  params,
+}: {
+  params: Promise<{ id: string }>
+}) {
+  const id = Number((await params).id)
+
+  const payload: DehydratedStateFromApi<typeof api> = {
+    version: 1,
+    reducerPath: 'api',
+    queries: [
+      {
+        endpointName: 'getPost',
+        originalArgs: id,
+        startedTimeStamp: Date.now(),
+        // highlight-start
+        status: 'pending',
+        // Not awaited
+        promise: fetchPost(id).then(
+          (data) => ({ data }),
+          () => ({ error: { message: 'Could not load the post' } }),
+        ),
+        // highlight-end
+      },
+    ],
+  }
+
+  return (
+    <HydrateApi payload={payload}>
+      <Suspense fallback={<p>Loading post...</p>}>
+        <StreamedPost id={id} />
+      </Suspense>
+    </HydrateApi>
+  )
+}
+```
+
+If the promise rejects, `hydrate` treats the request as aborted and drops the entry.
+
+### Use the Suspense hooks to read them
+
+Read a streamed query with a [Suspense hook](./suspense.mdx), inside a `<Suspense>` boundary that is _below_ the place where you hydrate:
+
+```tsx no-transpile title="app/streamed/[id]/StreamedPost.tsx"
+'use client'
+
+import { api } from '../../../lib/api'
+
+export function StreamedPost({ id }: { id: number }) {
+  const { data: post } = api.useSuspenseGetPostQuery(id)
+  return <h1>{post.title}</h1>
+}
+```
+
+The component suspends until the server's result arrives, and the client sends no request. `useStartQuery` with `useReadQuery` works the same way.
+
+:::warning Avoid plain `useQuery` for streamed queries
+`useQuery` doesn't suspend, so the server renders its loading state into the HTML. If the result reaches the browser before React hydrates that component, the first client render shows the data instead, and React reports a hydration mismatch. Use a Suspense hook, or wait for the query on the server.
+:::
+
+### Don't clear the server store too early
+
+`dehydrate` returns immediately, but its promises depend on requests that are still running in the server store. Calling `resetApiState` before they finish aborts them. The client then drops those entries. If you clean up the store, wait first:
+
+```ts no-transpile
+await Promise.all(store.dispatch(api.util.getRunningQueriesThunk()))
+store.dispatch(api.util.resetApiState())
+```
+
+Don't await this before sending the response, or the page no longer streams.
+
+## Writing a payload by hand
+
+The server doesn't have to use Redux or JavaScript. Any backend can write the payload as JSON:
+
+```json
+{
+  "version": 1,
+  "reducerPath": "api",
+  "queries": [
+    {
+      "endpointName": "getPost",
+      "originalArgs": 5,
+      "status": "fulfilled",
+      "data": { "id": 5, "title": "Hello" },
+      "fulfilledTimeStamp": 1766448000120
+    }
+  ]
+}
+```
+
+- **`version`** is always `1`.
+- **`reducerPath`** must match the API's `reducerPath`, which is `'api'` by default.
+- **`originalArgs`** must equal the argument the component passes to the hook, including its type: `5` and `"5"` are different cache entries. The order of object keys doesn't matter. For an endpoint with no argument, leave the field out (in TypeScript, write `originalArgs: undefined`). `null` is a different argument.
+- **`data`** is the cached value, _after_ `transformResponse`. For an infinite query, it is `{ "pages": [...], "pageParams": [...] }` with arrays of the same length.
+- **`fulfilledTimeStamp`** is when the data was loaded, in milliseconds since 1970.
+
+There is no cache key in the payload. The client computes it, using the endpoint's `serializeQueryArgs` if it has one.
+
+:::warning Always set `fulfilledTimeStamp`
+An entry without a timestamp counts as loaded at the moment you call `hydrate`. It is then newer than anything in the cache, so hydrating the same payload again overwrites data the client has since refetched or updated. Set the timestamp where the data is loaded, not in the browser.
+:::
+
+If the backend puts the JSON in the HTML, use a script tag that the browser doesn't run, and escape `<` as `\u003c` so that text in your data can't close the tag:
+
+```html
+<script type="application/json" id="rtk-query-data">
+  { "version": 1, "reducerPath": "api", "queries": [] }
+</script>
+```
+
+```ts no-transpile title="src/hydrateFromPage.ts"
+import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { api } from '../lib/api'
+import type { AppStore } from '../lib/store'
+
+// Call this before rendering
+export function hydrateFromPage(store: AppStore) {
+  const json = document.getElementById('rtk-query-data')?.textContent
+  if (!json) return
+  const payload: DehydratedStateFromApi<typeof api> = JSON.parse(json)
+  store.dispatch(api.util.hydrate(payload))
+}
+```
+
+In TypeScript, `DehydratedStateFromApi<typeof api>` checks each entry's `originalArgs` and `data` against its endpoint. That only helps when you write the payload in TypeScript: `JSON.parse` is not checked. If an endpoint has a [`responseSchema`](../api/createApi.mdx#responseschema), `hydrate` validates the data with it.
+
+## Failed requests
+
+`dehydrate` includes failed queries, but replaces each error, because errors can contain server details. The client sees:
+
+```ts no-transpile
+{ name: 'RedactedError', message: 'Error redacted during dehydrate' }
+```
+
+In development, the server logs the original error. To send something more useful, pass `redactError`:
+
+```ts no-transpile
+api.util.dehydrate({
+  redactError: () => ({ message: 'Something went wrong. Please try again.' }),
+})
+```
+
+Entries you write by hand are not redacted.
+
+What happens next depends on the hook that reads the failed entry:
+
+| Hook               | With an entry that had already failed on the server                       |
+| ------------------ | ------------------------------------------------------------------------- |
+| `useQuery`         | Sends a new request when the component mounts                             |
+| `useStartQuery`    | Sends a new request when the component mounts                             |
+| `useSuspenseQuery` | Throws the error to the nearest error boundary, without sending a request |
+
+To retry after `useSuspenseQuery` throws, dispatch [`api.util.resetQueryError`](../api/created-api/api-slice-utils.mdx#resetqueryerror) from the error boundary's reset handler. To have the client fetch instead of showing the error, leave failed entries out:
+
+```ts no-transpile
+api.util.dehydrate({
+  shouldDehydrateQuery: (entry) => entry.status !== 'rejected',
+})
+```
+
+A streamed query that fails _after_ `dehydrate` also reaches the client as a redacted error, and `useSuspenseQuery` throws it.
+
+## Data that is already in the cache
+
+When the client already has an entry for a query, `hydrate` decides like this:
+
+1. If a request for it is running on the client, the incoming entry is skipped.
+2. Otherwise, the incoming entry is written only if its timestamp is newer.
+
+This makes it safe to hydrate the same payload twice, or to hydrate several payloads as the user navigates. The timestamps can come from two machines, so a server clock that is wrong affects the result.
+
+To use a different rule for the second step, pass `shouldReplaceEntry`. It replaces the timestamp comparison completely.
+
+### Old data
+
+Hydrated data is not refetched just because it is old. Set [`refetchOnMountOrArgChange`](../api/createApi.mdx#refetchonmountorargchange) to a number of seconds to refetch entries older than that when a component mounts:
+
+```ts no-transpile
+const { data } = api.useGetPostQuery(id, { refetchOnMountOrArgChange: 60 })
+```
+
+The age is measured from the entry's `fulfilledTimeStamp`, which is when the _server_ loaded the data. This is most useful for static pages, cached responses and saved caches.
+
+### Infinite queries
+
+[Infinite queries](./infinite-queries.mdx) hydrate like other queries, with all their pages in one entry. A newer entry replaces the whole list. If the user has loaded three pages and a navigation brings a newer payload with only the first page, the list shrinks to one page.
+
+To keep the longer list, compare the number of pages:
+
+```ts no-transpile title="lib/hydrateFeed.ts"
+import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { QueryStatus } from '@reduxjs/toolkit/query'
+import type { feedApi } from './feedApi'
+
+type FeedApi = typeof feedApi
+
+export const hydrateFeed = (
+  api: FeedApi,
+  payload: DehydratedStateFromApi<FeedApi>,
+) =>
+  api.util.hydrate(payload, {
+    shouldReplaceEntry(incoming, existing) {
+      const incomingTime =
+        (incoming.status === 'fulfilled'
+          ? incoming.fulfilledTimeStamp
+          : undefined) ??
+        incoming.startedTimeStamp ??
+        Date.now()
+      const existingTime =
+        existing.status === QueryStatus.fulfilled
+          ? existing.fulfilledTimeStamp
+          : existing.startedTimeStamp
+      if (incomingTime <= existingTime) return false
+
+      if (
+        incoming.endpointName === 'getFeed' &&
+        incoming.status === 'fulfilled'
+      ) {
+        // `existing` is not typed by endpoint
+        const existingData = existing.data as typeof incoming.data | undefined
+        return incoming.data.pages.length >= (existingData?.pages.length ?? 0)
+      }
+      return true
+    },
+  })
+```
+
+The list then keeps its older first page until something refetches it.
+
+## Notes
+
+- **`onCacheEntryAdded` doesn't run for hydrated entries by default.** An endpoint that opens a websocket there won't open it for a hydrated entry, even when a component subscribes later. Pass `runLifecycles: true` to run it. If your hydration code also runs during server rendering, pass `runLifecycles: typeof window !== 'undefined'` so the server doesn't open connections. See [Streaming Updates](./streaming-updates.mdx).
+- **`onQueryStarted` never runs for hydrated entries.**
+- **Endpoints must be injected before you hydrate.** `hydrate` skips entries for endpoints that a [code-split](./code-splitting.mdx) file hasn't added yet, and warns in development. Import that file first, or hydrate the payload again after it loads.
+- **Each API has its own payload.** If you have several `createApi` calls, dehydrate and hydrate each one.
+- **Unread entries are kept for at least 30 seconds**, so that components that mount a little later still find them. Change this with `retainFor`.
+- **An invalid payload is ignored.** `hydrate` doesn't throw for a missing payload, a wrong `version` or a wrong `reducerPath`. It warns in development and does nothing in production.
+
+### If the client still sends a request
+
+Check these in order:
+
+1. Is `hydrate` dispatched before the component renders, and not in an effect?
+2. Is the query in the payload? If it was still running when you called `dehydrate`, it isn't.
+3. Is `originalArgs` the same value and type that the hook receives?
+4. Does the console show a warning from `hydrate`?
+5. Did the query fail on the server? `useQuery` and `useStartQuery` retry it.
+6. Is `refetchOnMountOrArgChange` set?
+
+## Options reference
+
+### `dehydrate(options?)`
+
+| Option                        | Default                | Description                                                                                                                       |
+| ----------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `includePending`              | `false`                | Include queries that are still running, as promises.                                                                              |
+| `redactError(error, entry)`   | Writes a generic error | Returns the value to send in place of each error, including errors from pending queries that fail later.                          |
+| `shouldDehydrateQuery(entry)` | Includes every entry   | Return `false` to leave an entry out. `entry` has `endpointName`, `originalArgs`, `queryCacheKey` and `status`, but not the data. |
+
+### `hydrate(payload, options?)`
+
+| Option                                   | Default              | Description                                                                                                                                                                                    |
+| ---------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shouldHydrateQuery(entry)`              | Hydrates every entry | Return `false` to skip an entry. `entry` is the full payload entry, including data and timestamps.                                                                                             |
+| `shouldReplaceEntry(incoming, existing)` | Newer timestamp wins | Return `true` to overwrite an entry that is already in the cache. Not called while a request for that entry is running.                                                                        |
+| `retainFor`                              | `30`                 | Minimum number of seconds to keep a hydrated entry that nothing is using. `keepUnusedDataFor` applies if it is longer.                                                                         |
+| `runLifecycles`                          | `false`              | Run `onCacheEntryAdded` for entries that hydration creates.                                                                                                                                    |
+| `ignoreEarlierFetches`                   | `false`              | Write the incoming data even if the client is already fetching that query, and ignore the data from that client request. The request still sets the entry's status and error when it finishes. |
+| `keepRequestState`                       | `false`              | For entries that already have a request, write only `data`, and leave the status, error and timestamps as they are. Failed incoming entries are skipped.                                       |
+
+Most apps don't need the last two. They are for payloads that arrive while the client is already fetching the same queries.
+
+### Types
+
+These are exported from `@reduxjs/toolkit/query`:
+
+- `DehydratedStateFromApi<typeof api>`: the payload for one API. Use this for props and router context. If you add endpoints with `injectEndpoints`, use the type of the API object it returns.
+- `DehydratedState`, `DehydratedQueryEntry`, `DehydratedQueryResult`: the payload, one entry, and the value a pending entry's promise resolves to.
+- `DehydrateOptions`, `HydrateOptions`, `DehydrateCandidate`: the options, and the entry that `shouldDehydrateQuery` receives.

@@ -1,0 +1,33 @@
+{
+  "name": "recipe-book-scenario",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "start": "node server/server.ts 4360",
+    "build:lab": "vite build --config vite.lab.config.ts",
+    "test:lab": "playwright test --config lab.playwright.config.ts",
+    "build:docs": "vite build --mode docs",
+    "build:redux-persist": "vite build --mode redux-persist",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@reduxjs/toolkit": "file:../../../.scenario-artifacts/reduxjs-toolkit-2.17.0.tgz",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-redux": "^9.3.2",
+    "valibot": "^1.1.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "redux-persist": "^6.0.0",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5"
+  }
+}
