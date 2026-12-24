@@ -135,7 +135,7 @@ createReducer(initialState, (builder) => {
     // stuff
   })
 
-  builder.addCase(todoAdded1f, (state, action) => {
+  builder.addCase("todoAdded1f", (state, action) => {
     //stuff
   })
 })

@@ -3,6 +3,8 @@ import type {
   ExpressionStatement,
   JSCodeshift,
   ObjectExpression,
+  ObjectMethod,
+  ObjectProperty,
   Transform
 } from 'jscodeshift'
 import type { TestOptions } from 'jscodeshift/src/testUtils'
@@ -29,6 +31,17 @@ function hasSpread(defNode: ObjectExpression) {
   )
 }
 
+// `{ increment: reducer }` handles the action type "increment", while
+// `{ [increment]: reducer }` handles the value of `increment`
+function getActionType(
+  j: JSCodeshift,
+  { key, computed }: ObjectMethod | ObjectProperty
+) {
+  return !computed && key.type === 'Identifier'
+    ? j.stringLiteral(key.name)
+    : key
+}
+
 export function reducerPropsToBuilderExpression(
   j: JSCodeshift,
   defNode: ObjectExpression
@@ -38,27 +51,34 @@ export function reducerPropsToBuilderExpression(
     let addCaseArgs: (ExpressionKind | SpreadElementKind)[] = []
     switch (property.type) {
       case 'ObjectMethod': {
-        const { key, params, body } = property
+        const { params, body } = property
         if (body) {
-          addCaseArgs = [key, j.arrowFunctionExpression(params, body)]
+          addCaseArgs = [
+            getActionType(j, property),
+            j.arrowFunctionExpression(params, body)
+          ]
         }
         break
       }
       case 'ObjectProperty': {
-        const { key, value } = property
+        const { value } = property
+        const actionType = getActionType(j, property)
 
         switch (value.type) {
           case 'ArrowFunctionExpression':
           case 'FunctionExpression': {
             const { params, body } = value
             if (body) {
-              addCaseArgs = [key, j.arrowFunctionExpression(params, body)]
+              addCaseArgs = [
+                actionType,
+                j.arrowFunctionExpression(params, body)
+              ]
             }
             break
           }
           default: {
             // `addCase` accepts any expression that evaluates to a reducer
-            addCaseArgs = [key, value as ExpressionKind]
+            addCaseArgs = [actionType, value as ExpressionKind]
           }
         }
       }

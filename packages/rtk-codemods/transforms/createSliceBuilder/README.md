@@ -165,7 +165,7 @@ const slice1 = createSlice({
       // stuff
     })
 
-    builder.addCase(todoAdded1f, (state, action) => {
+    builder.addCase("todoAdded1f", (state, action) => {
       //stuff
     })
   }
