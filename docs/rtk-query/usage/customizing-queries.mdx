@@ -259,7 +259,7 @@ transformErrorResponse: (response: Posts, meta, arg) => {
 
 ## Customizing queries with `queryFn`
 
-RTK Query comes with `fetchBaseQuery` out of the box, which makes it straightforward to define endpoints that talk to HTTP URLs (such as a typical REST API). We also have integrations with GraphQL as well. However, at its core, RTK Query is really about tracking loading state and cached values for _any_ async request/response sequence, not just HTTP requests.
+You can use `fetchBaseQuery` for REST APIs and [`graphqlRequestBaseQuery`](#graphql-basequery) for GraphQL APIs. RTK Query can also track loading state and cache results for _any_ async operation.
 
 RTK Query supports defining endpoints that run arbitrary async logic and return a result. Individual endpoints on [`createApi`](../api/createApi.mdx) accept a [`queryFn`](../api/createApi.mdx#queryfn) property, which let you write your own async function with whatever logic you want inside.
 
@@ -418,67 +418,52 @@ const api = createApi({
 
 ### GraphQL baseQuery
 
-This example implements a very basic GraphQL-based `baseQuery`.
+Use [`@rtk-query/graphql-request-base-query`](https://www.npmjs.com/package/@rtk-query/graphql-request-base-query) to send GraphQL queries and mutations with [`graphql-request`](https://www.npmjs.com/package/graphql-request). In a project that already uses Redux Toolkit, install the package and its `graphql` peer dependency.
 
-```ts title="Basic GraphQL baseQuery"
+```sh
+npm install @rtk-query/graphql-request-base-query graphql@16
+```
+
+Pass your GraphQL server's URL to `graphqlRequestBaseQuery` using the `url` option. If you already have a `GraphQLClient` instance, you can pass `{ client }` instead.
+
+Each endpoint's `query` returns a `document` (a string or a parsed GraphQL document) and optional `variables`. Here, `getPost` passes the post ID as a variable so it can reuse the same query for every post.
+
+```ts title="Fetching a post by ID"
 import { createApi } from '@reduxjs/toolkit/query'
-import { request, gql, ClientError } from 'graphql-request'
+import { graphqlRequestBaseQuery } from '@rtk-query/graphql-request-base-query'
 
-// highlight-start
-const graphqlBaseQuery =
-  ({ baseUrl }: { baseUrl: string }) =>
-  async ({ body }: { body: string }) => {
-    try {
-      const result = await request(baseUrl, body)
-      return { data: result }
-    } catch (error) {
-      if (error instanceof ClientError) {
-        return { error: { status: error.response.status, data: error } }
-      }
-      return { error: { status: 500, data: error } }
-    }
-  }
-// highlight-end
+interface Post {
+  id: string
+  title: string
+}
 
 export const api = createApi({
-  // highlight-start
-  baseQuery: graphqlBaseQuery({
-    baseUrl: 'https://graphqlzero.almansi.me/api',
-  }),
-  // highlight-end
+  // highlight-next-line
+  baseQuery: graphqlRequestBaseQuery({ url: '/graphql' }),
   endpoints: (build) => ({
-    getPosts: build.query({
-      query: () => ({
-        body: gql`
-          query {
-            posts {
-              data {
-                id
-                title
-              }
+    getPost: build.query<Post, string>({
+      query: (id) => ({
+        // highlight-start
+        document: `
+          query GetPost($id: ID!) {
+            post(id: $id) {
+              id
+              title
             }
           }
         `,
+        variables: { id },
+        // highlight-end
       }),
-      transformResponse: (response) => response.posts.data,
-    }),
-    getPost: build.query({
-      query: (id) => ({
-        body: gql`
-        query {
-          post(id: ${id}) {
-            id
-            title
-            body
-          }
-        }
-        `,
-      }),
-      transformResponse: (response) => response.post,
+      transformResponse: (response: { post: Post }) => response.post,
     }),
   }),
 })
 ```
+
+`graphql-request` unwraps the outer `data` field before RTK Query calls [`transformResponse`](#customizing-query-responses-with-transformresponse). That means you can return `response.post` to cache the post itself.
+
+See [React with GraphQL](./examples.mdx#react-with-graphql) for a complete example.
 
 ### Automatic re-authorization by extending fetchBaseQuery
 
@@ -844,31 +829,24 @@ export const { useGetPostsQuery } = api
 
 ### Unpacking deeply nested GraphQL data
 
-```ts title="GraphQL transformation example"
-// file: graphqlBaseQuery.ts noEmit
-import { BaseQueryFn } from '@reduxjs/toolkit/query'
-declare const graphqlBaseQuery: (args: { baseUrl: string }) => BaseQueryFn
-declare const gql: (literals: TemplateStringsArray) => void
-export { graphqlBaseQuery, gql }
+The [GraphQL base query](#graphql-basequery) unwraps the outer `data` field. If the `posts` field contains a list under its own `data` field, use `transformResponse` to cache just the list.
 
-// file: graphqlApi.ts
+```ts title="GraphQL transformation example"
 import { createApi } from '@reduxjs/toolkit/query'
-import { graphqlBaseQuery, gql } from './graphqlBaseQuery'
+import { graphqlRequestBaseQuery } from '@rtk-query/graphql-request-base-query'
 
 interface Post {
-  id: number
+  id: string
   title: string
 }
 
 export const api = createApi({
-  baseQuery: graphqlBaseQuery({
-    baseUrl: '/graphql',
-  }),
+  baseQuery: graphqlRequestBaseQuery({ url: '/graphql' }),
   endpoints: (build) => ({
     getPosts: build.query<Post[], void>({
       query: () => ({
-        body: gql`
-          query {
+        document: `
+          query GetPosts {
             posts {
               data {
                 id
