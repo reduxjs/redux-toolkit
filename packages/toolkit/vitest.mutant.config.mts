@@ -8,8 +8,13 @@ const [report, id] = process.env.MUTANT!.split(':')
 const { files } = JSON.parse(
   readFileSync(`reports/mutation/${report}.json`, 'utf8'),
 )
-const [file, { source, mutants }] = Object.entries<any>(files)[0]
-const mutant = mutants.find((m: any) => m.id === id)
+const match = Object.entries<any>(files)
+  .flatMap(([file, { source, mutants }]) =>
+    mutants.map((mutant: any) => ({ file, source, mutant })),
+  )
+  .find(({ mutant }) => mutant.id === id)
+if (!match) throw new Error(`No mutant ${id} in the ${report} report`)
+const { file, source, mutant } = match
 const lines = source.split('\n')
 const offset = (p: { line: number; column: number }) =>
   lines

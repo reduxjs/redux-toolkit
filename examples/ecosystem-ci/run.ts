@@ -62,6 +62,15 @@ if (args.list) {
     console.log(`${r.name}\t${r.repo}@${r.commit.slice(0, 10)}`)
   process.exit(0)
 }
+if (args.swap) {
+  const ignored = (
+    ['with', 'rename-extra-reducers', 'app-changes'] as const
+  ).filter((name) => args[name])
+  if (ignored.length)
+    fail(
+      `--swap reuses the existing checkout, so it can't be combined with ${ignored.map((name) => `--${name}`).join(', ')}`,
+    )
+}
 const target =
   positionals[0] ??
   fail('Usage: bun run.ts <rtk-version | path/to/rtk.tgz> [options]')
@@ -173,6 +182,32 @@ interface ShOptions {
   append?: boolean
 }
 
+function killTree(pid: number) {
+  if (IS_WINDOWS) {
+    Bun.spawnSync(['taskkill', '/PID', String(pid), '/T', '/F'])
+    return
+  }
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+  }
+}
+
+let runningPid: number | undefined
+if (!IS_WINDOWS) {
+  // Ctrl+C does not reach children that have their own process group.
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const) {
+    process.on(signal, () => {
+      if (runningPid) killTree(runningPid)
+      process.exit(code)
+    })
+  }
+}
+
 async function sh(command: string, cwd: string, opts: ShOptions = {}) {
   const started = performance.now()
   const proc = Bun.spawn([bashPath(), '-c', `{ ${command}\n} 2>&1`], {
@@ -181,20 +216,34 @@ async function sh(command: string, cwd: string, opts: ShOptions = {}) {
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'ignore',
+    // Gives the child its own process group on POSIX, so a timeout can kill all of it.
+    detached: !IS_WINDOWS,
   })
+  runningPid = proc.pid
+  const reader = proc.stdout.getReader()
   let timedOut = false
+  let stopReading: Timer | undefined
   const timer = setTimeout(() => {
     timedOut = true
-    if (IS_WINDOWS)
-      Bun.spawnSync(['taskkill', '/PID', String(proc.pid), '/T', '/F'])
-    else proc.kill('SIGKILL')
+    killTree(proc.pid)
+    // A descendant that left the process group can still hold the pipe open.
+    stopReading = setTimeout(() => reader.cancel(), 5_000)
   }, timeoutMs)
-  const output = (await new Response(proc.stdout).text()).replace(
+  const decoder = new TextDecoder()
+  let text = ''
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    text += decoder.decode(value, { stream: true })
+  }
+  const output = (text + decoder.decode()).replace(
     /\x1b\[[0-9;?]*[A-Za-z]/g,
     '',
   )
   const exitCode = await proc.exited
+  runningPid = undefined
   clearTimeout(timer)
+  clearTimeout(stopReading)
   if (opts.log) {
     const previous =
       opts.append && existsSync(opts.log)

@@ -22,7 +22,7 @@ bun run.ts ./rtk.tgz --swap                        # reuse existing installs, on
 | `--runs n`                             | Repeat each app n times, with a clean checkout and install each time.                                          |
 | `--steps`                              | Any of `build,typecheck,test`.                                                                                 |
 | `--with react=19.2.7,react-dom=19.2.7` | Override other packages too.                                                                                   |
-| `--swap`                               | Skip install. Only valid when the tarball has the same dependencies as the installed one.                      |
+| `--swap`                               | Skip install. Needs the same dependencies as the installed tarball. Rejects options that edit the checkout.    |
 | `--rename-extra-reducers`              | Rename `extraReducers` to `respondTo` in app source before running, to see what else 3.0 breaks.               |
 | `--app-changes v3-changes.ts`          | Apply per-app source edits after checkout. `v3-changes.ts` holds what each app needs on 3.0 beyond the rename. |
 | `--work dir`                           | Clones, installs and logs. Defaults to `$ECOSYSTEM_CI_WORK`, then a temp folder.                               |

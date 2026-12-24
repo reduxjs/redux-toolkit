@@ -6,7 +6,14 @@
  *
  * Every edit must match exactly once per listed file, so a break can't be applied to only some builds.
  */
-import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -109,24 +116,28 @@ for (const name of names.length ? names : Object.keys(breaks)) {
       `Unknown break "${name}". Known: ${Object.keys(breaks).join(', ')}`,
     )
   const dir = await mkdtemp(join(tmpdir(), `rtk-${name}-`))
-  await copyFile(source, join(dir, 'in.tgz'))
-  await run(['tar', '-xzf', 'in.tgz'], dir)
-  let count = 0
-  for (const { files, find, replace } of edits) {
-    for (const file of files) {
-      const path = join(dir, 'package', file)
-      const text = await readFile(path, 'utf8')
-      const matches = text.match(new RegExp(find, 'g'))?.length ?? 0
-      if (matches !== 1)
-        throw new Error(
-          `${name}: expected 1 match in ${file}, found ${matches}`,
-        )
-      await writeFile(path, text.replace(find, replace))
-      count++
+  try {
+    await copyFile(source, join(dir, 'in.tgz'))
+    await run(['tar', '-xzf', 'in.tgz'], dir)
+    let count = 0
+    for (const { files, find, replace } of edits) {
+      for (const file of files) {
+        const path = join(dir, 'package', file)
+        const text = await readFile(path, 'utf8')
+        const matches = text.match(new RegExp(find, 'g'))?.length ?? 0
+        if (matches !== 1)
+          throw new Error(
+            `${name}: expected 1 match in ${file}, found ${matches}`,
+          )
+        await writeFile(path, text.replace(find, replace))
+        count++
+      }
     }
+    await run(['tar', '-czf', 'out.tgz', 'package'], dir)
+    const out = resolve(outDir, `rtk-2.17.0-${name}.tgz`)
+    await copyFile(join(dir, 'out.tgz'), out)
+    console.log(`${name}: ${count} files edited -> ${out}`)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
-  await run(['tar', '-czf', 'out.tgz', 'package'], dir)
-  const out = resolve(outDir, `rtk-2.17.0-${name}.tgz`)
-  await copyFile(join(dir, 'out.tgz'), out)
-  console.log(`${name}: ${count} files edited -> ${out}`)
 }
