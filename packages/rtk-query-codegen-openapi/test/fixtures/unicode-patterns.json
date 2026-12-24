@@ -1,0 +1,54 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Unicode patterns",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/users": {
+      "post": {
+        "operationId": "createUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/User"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Created"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "User": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[\\p{L} '-]+$"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^\\p{L}+/\\p{N}+$"
+          },
+          "slug": {
+            "type": "string",
+            "pattern": "^\\w+\\_\\w+$"
+          },
+          "mixed": {
+            "type": "string",
+            "pattern": "^\\p{L}+\\_$"
+          }
+        }
+      }
+    }
+  }
+}

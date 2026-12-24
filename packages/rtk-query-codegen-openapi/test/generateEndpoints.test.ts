@@ -1005,6 +1005,20 @@ describe('regex constants', () => {
 
     expect(api).toContain(String.raw`export const userWebsitePattern = /^https?:\/\/[^\s]+$/`);
   });
+
+  it('should add the `u` flag only to patterns that use Unicode escapes', async () => {
+    const api = await generateEndpoints({
+      apiFile: './fixtures/emptyApi.ts',
+      schemaFile: resolve(__dirname, 'fixtures/unicode-patterns.json'),
+      outputRegexConstants: true,
+    });
+
+    expect(api).toContain(String.raw`export const userNamePattern = /^[\p{L} '-]+$/u;`);
+    expect(api).toContain(String.raw`export const userPathPattern = /^\p{L}+\/\p{N}+$/u;`);
+    expect(api).toContain(String.raw`export const userSlugPattern = /^\w+\_\w+$/;`);
+    // `\_` is a syntax error with the `u` flag
+    expect(api).toContain(String.raw`export const userMixedPattern = /^\p{L}+\_$/;`);
+  });
 });
 
 describe('esmExtensions option', () => {

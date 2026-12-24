@@ -303,6 +303,27 @@ function getPatternFromProperty(
 }
 
 /**
+ * Returns the flags a generated regex literal needs. Unicode escapes such as
+ * `\p{L}` only work with the `u` flag; without it, `\p{L}` matches the text
+ * `p{L}`. Other patterns get no flag, because `u` rejects escapes that are
+ * valid without it, such as `\_`.
+ *
+ * @param pattern - The pattern from the schema.
+ * @returns `'u'` if the pattern uses Unicode escapes and is valid with the flag, an empty string otherwise.
+ *
+ * @internal
+ */
+function getRegexFlags(pattern: string): string {
+  if (!/\\[pPu]\{/.test(pattern)) return '';
+  try {
+    new RegExp(pattern, 'u');
+    return 'u';
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Generates one exported regex constant per string property of a schema
  * that declares a `pattern`, named `<typeName><PropertyName>Pattern` in
  * camelCase. Forward slashes in the pattern are escaped so the emitted
@@ -339,7 +360,7 @@ function generateRegexConstantsForType(
     const constantName = camelCase(`${typeName} ${propertyName} Pattern`);
     // escape bare slashes, but leave existing escape sequences such as `\/` untouched
     const escapedPattern = pattern.replace(/\\.|\//g, (match) => (match === '/' ? String.raw`\/` : match));
-    const regexLiteral = factory.createRegularExpressionLiteral(`/${escapedPattern}/`);
+    const regexLiteral = factory.createRegularExpressionLiteral(`/${escapedPattern}/${getRegexFlags(pattern)}`);
 
     constants.push(
       factory.createVariableStatement(
