@@ -182,6 +182,7 @@ const sidebars = {
                 'rtk-query/usage/code-splitting',
                 'rtk-query/usage/code-generation',
                 'rtk-query/usage/server-side-rendering',
+                'rtk-query/usage/hydration',
                 'rtk-query/usage/persistence-and-rehydration',
                 'rtk-query/usage/usage-without-react-hooks',
                 'rtk-query/usage/customizing-create-api',
