@@ -17,10 +17,10 @@ export const buildWindowEventHandler: InternalHandlerBuilder = ({
   const { removeQueryResult } = api.internalActions
 
   const handler: ApiMiddlewareInternalHandler = (action, mwApi) => {
-    if (onFocus.match(action)) {
+    if (action.type === onFocus.type) {
       refetchValidQueries(mwApi, 'refetchOnFocus')
     }
-    if (onOnline.match(action)) {
+    if (action.type === onOnline.type) {
       refetchValidQueries(mwApi, 'refetchOnReconnect')
     }
   }

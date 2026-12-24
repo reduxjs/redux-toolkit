@@ -406,6 +406,21 @@ describe('createListenerMiddleware', () => {
       ])
     })
 
+    test('a duplicate after other entries unsubscribes the original listener', () => {
+      const first = vi.fn()
+      const second = vi.fn()
+      startListening({ actionCreator: testAction1, effect: first })
+      startListening({ actionCreator: testAction1, effect: second })
+      const unsubscribe = startListening({
+        type: testAction1.type,
+        effect: second,
+      })
+      unsubscribe()
+      store.dispatch(testAction1('a'))
+      expect(first).toHaveBeenCalledOnce()
+      expect(second).not.toHaveBeenCalled()
+    })
+
     test('subscribing with the same effect but different predicate is allowed', () => {
       const effect = vi.fn((_: TestAction1 | TestAction2) => {})
 

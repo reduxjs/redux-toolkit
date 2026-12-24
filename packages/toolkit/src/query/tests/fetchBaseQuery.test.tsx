@@ -526,6 +526,79 @@ describe('fetchBaseQuery', () => {
       expect(request.headers['content-type']).toBe('application/vnd.api+json')
     })
 
+    it('stringifies the body for a custom jsonContentType that isJsonContentType does not match', async () => {
+      const baseQuery = fetchBaseQuery({
+        baseUrl,
+        jsonContentType: 'application/merge-patch+json',
+      })
+
+      let request: any
+      ;({ data: request } = await baseQuery(
+        {
+          url: '/echo',
+          body: { a: 1 },
+          method: 'POST',
+        },
+        commonBaseQueryApi,
+        {},
+      ))
+
+      expect(request.headers['content-type']).toBe(
+        'application/merge-patch+json',
+      )
+      expect(request.body).toEqual({ a: 1 })
+    })
+
+    it('stringifies the body when an explicit content-type matches jsonContentType', async () => {
+      const baseQuery = fetchBaseQuery({
+        baseUrl,
+        jsonContentType: 'application/merge-patch+json',
+      })
+
+      let request: any
+      ;({ data: request } = await baseQuery(
+        {
+          url: '/echo',
+          body: { a: 1 },
+          method: 'POST',
+          headers: { 'content-type': 'application/merge-patch+json' },
+        },
+        commonBaseQueryApi,
+        {},
+      ))
+
+      expect(request.headers['content-type']).toBe(
+        'application/merge-patch+json',
+      )
+      expect(request.body).toEqual({ a: 1 })
+    })
+
+    it('leaves the body to a custom isJsonContentType that rejects the set jsonContentType', async () => {
+      const isJsonContentType = vi.fn(() => false)
+      const baseQuery = fetchBaseQuery({
+        baseUrl,
+        jsonContentType: 'application/merge-patch+json',
+        isJsonContentType,
+      })
+
+      let request: any
+      ;({ data: request } = await baseQuery(
+        {
+          url: '/echo',
+          body: { a: 1 },
+          method: 'POST',
+        },
+        commonBaseQueryApi,
+        {},
+      ))
+
+      expect(isJsonContentType).toHaveBeenCalled()
+      expect(request.headers['content-type']).toBe(
+        'application/merge-patch+json',
+      )
+      expect(request.body).not.toEqual({ a: 1 })
+    })
+
     it('supports a custom jsonReplacer', async () => {
       const body = {
         items: new Set(['A', 'B', 'C']),
@@ -1893,6 +1966,27 @@ describe('timeout', () => {
       error: expect.stringMatching(/^TimeoutError/),
     })
   })
+
+  test.each([Infinity, 2 ** 31])(
+    'does not time out early when timeout is %d',
+    async (timeout) => {
+      const timeoutBaseQuery = fetchBaseQuery({
+        baseUrl,
+        timeout,
+        fetchFn: (request) =>
+          new Promise((resolve, reject) => {
+            const { signal } = request as Request
+            signal.addEventListener('abort', () => reject(signal.reason))
+            setTimeout(() => resolve(HttpResponse.json({ value: 1 })), 50)
+          }),
+      })
+
+      const result = await timeoutBaseQuery('/success', commonBaseQueryApi, {})
+
+      expect(result.error).toBeUndefined()
+      expect(result.data).toEqual({ value: 1 })
+    },
+  )
 
   describe('timer cleanup', () => {
     beforeEach(() => {

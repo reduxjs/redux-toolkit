@@ -1,7 +1,7 @@
 import type { Middleware, UnknownAction } from '@reduxjs/toolkit'
 import { configureStore, createSlice, createAction } from '@reduxjs/toolkit'
 import type { CombinedState, QueryCacheKey } from '@reduxjs/toolkit/query'
-import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query'
+import { createApi, fakeBaseQuery, QueryStatus } from '@reduxjs/toolkit/query'
 import { delay } from 'msw'
 import { setupApiStore } from '../../tests/utils/helpers'
 
@@ -270,6 +270,51 @@ describe('provided tag cleanup', () => {
   })
 })
 
+describe('tags shared by several entries', () => {
+  let tagsById: Record<number, ('List' | 'Other')[]> = {}
+  const api = createApi({
+    baseQuery,
+    tagTypes: ['List', 'Other'],
+    endpoints: (build) => ({
+      getItem: build.query<number, number>({
+        query: (id) => id,
+        providesTags: (_result, _error, id) => tagsById[id],
+      }),
+    }),
+  })
+  const storeRef = setupApiStore(api)
+  const invalidatedBy = (tag: 'List' | 'Other') =>
+    api.util
+      .selectInvalidatedBy(storeRef.store.getState(), [tag])
+      .map((entry) => entry.originalArgs)
+
+  test('an entry that changes its tags or is removed leaves the other entries in place', async () => {
+    tagsById = { 1: ['List'], 2: ['List'], 3: ['List'] }
+    const { store } = storeRef
+    const first = store.dispatch(api.endpoints.getItem.initiate(1))
+    await first
+    await store.dispatch(api.endpoints.getItem.initiate(2))
+    await store.dispatch(api.endpoints.getItem.initiate(3))
+    expect(invalidatedBy('List')).toEqual([1, 2, 3])
+
+    tagsById[1] = ['Other']
+    await first.refetch()
+    expect(invalidatedBy('List')).toEqual([2, 3])
+    expect(invalidatedBy('Other')).toEqual([1])
+
+    store.dispatch(api.util.removeQueryData('getItem', 2))
+    expect(invalidatedBy('List')).toEqual([3])
+  })
+
+  test('an entry that lists the same tag twice is recorded once', async () => {
+    tagsById = { 1: ['List', 'List'] }
+    await storeRef.store.dispatch(api.endpoints.getItem.initiate(1))
+    expect(
+      Object.values(storeRef.store.getState().api.provided.tags.List ?? {}),
+    ).toEqual([['getItem(1)']])
+  })
+})
+
 describe('skipping unneeded reducer work', () => {
   const createTagApi = () =>
     createApi({
@@ -410,6 +455,107 @@ describe('skipping unneeded reducer work', () => {
     expect(reverted.provided.tags.Item[1]).toEqual([queryCacheKey])
     expect(reverted.provided.tags.Other[1]).toEqual([])
   })
+
+  test('updateProvidedBy adds a key once to each bucket, even for repeated tags', () => {
+    const api = createTagApi()
+    const { updateProvidedBy } = api.internalActions
+    const first = 'getItem(1)' as QueryCacheKey
+    const second = 'getItem(2)' as QueryCacheKey
+
+    const state = api.reducer(
+      undefined,
+      updateProvidedBy([
+        { queryCacheKey: first, providedTags: [{ type: 'Item', id: 1 }] },
+        { queryCacheKey: second, providedTags: [{ type: 'Item', id: 1 }] },
+      ]),
+    )
+
+    const repeated = api.reducer(
+      state,
+      updateProvidedBy([
+        {
+          queryCacheKey: first,
+          providedTags: [
+            { type: 'Item', id: 2 },
+            { type: 'Item', id: 1 },
+            { type: 'Item', id: 2 },
+            { type: 'Item', id: 1 },
+          ],
+        },
+      ]),
+    )
+
+    expect(repeated.provided.tags.Item[1]).toEqual([second, first])
+    expect(repeated.provided.tags.Item[2]).toEqual([first])
+  })
+
+  describe('rehydrating provided tags', () => {
+    const hydrate = createAction<CombinedState<any, any, any>>('hydrate')
+    const api = createApi({
+      baseQuery: fakeBaseQuery(),
+      tagTypes: ['Item'],
+      endpoints: (build) => ({
+        getItem: build.query<number[], number>({
+          queryFn: () => ({ data: [] }),
+          providesTags: (tagIds = []) =>
+            tagIds.map((id) => ({ type: 'Item' as const, id })),
+        }),
+      }),
+      extractRehydrationInfo(action) {
+        return hydrate.match(action) ? action.payload : undefined
+      },
+    })
+    const first = 'getItem(1)' as QueryCacheKey
+    const second = 'getItem(2)' as QueryCacheKey
+
+    const provideTags = (arg: number, tagIds: number[]) =>
+      api.util.upsertQueryEntries([
+        { endpointName: 'getItem', arg, value: tagIds },
+      ])
+
+    test('merges tag buckets without duplicating keys', () => {
+      const local = api.reducer(undefined, provideTags(1, [1]))
+      const incoming = api.reducer(
+        api.reducer(undefined, provideTags(1, [1])),
+        provideTags(2, [1, 2]),
+      )
+
+      const merged = api.reducer(local, hydrate(incoming))
+
+      expect(merged.provided.tags.Item[1]).toEqual([first, second])
+      expect(merged.provided.tags.Item[2]).toEqual([second])
+      expect(merged.provided.keys).toEqual(incoming.provided.keys)
+    })
+
+    test('removes a key from tags the incoming entry does not provide', () => {
+      const local = api.reducer(undefined, provideTags(1, [1]))
+      const incoming = api.reducer(undefined, provideTags(1, [2]))
+
+      const hydrated = api.reducer(local, hydrate(incoming))
+      expect(hydrated.provided.tags.Item[1]).toEqual([])
+      expect(hydrated.provided.tags.Item[2]).toEqual([first])
+
+      const restored = api.reducer(hydrated, provideTags(1, [1]))
+      expect(restored.provided.tags.Item[1]).toEqual([first])
+      expect(restored.provided.tags.Item[2]).toEqual([])
+    })
+
+    test('keeps local tags when the incoming entry is still pending', () => {
+      const local = api.reducer(undefined, provideTags(1, [1]))
+      const settled = api.reducer(undefined, provideTags(1, [2]))
+      const incoming = {
+        ...settled,
+        queries: {
+          [first]: { ...settled.queries[first], status: QueryStatus.pending },
+        },
+      } as typeof settled
+
+      const hydrated = api.reducer(local, hydrate(incoming))
+
+      expect(hydrated.queries[first]).toBe(local.queries[first])
+      expect(hydrated.provided).toEqual(local.provided)
+    })
+  })
 })
 
 describe('query cache entry writes', () => {
@@ -479,7 +625,125 @@ describe('query cache entry writes', () => {
   })
 })
 
+describe('rehydration', () => {
+  function setupRehydration() {
+    const api = createApi({
+      baseQuery: fakeBaseQuery<string>(),
+      tagTypes: ['Thing'],
+      endpoints: (build) => ({
+        getThing: build.query<string, string>({
+          queryFn: (arg) => {
+            if (arg === 'pending') return new Promise(() => {})
+            return arg === 'failed' ? { error: 'failed' } : { data: arg }
+          },
+          providesTags: (_result, _error, id) => [{ type: 'Thing', id }],
+        }),
+        update: build.mutation<string, string>({
+          queryFn: (arg) => {
+            if (arg === 'pending') return new Promise(() => {})
+            return arg === 'failed' ? { error: 'failed' } : { data: arg }
+          },
+        }),
+      }),
+      extractRehydrationInfo(action): CombinedState<any, any, any> | undefined {
+        return rehydrateAction.match(action) ? action.payload.api : undefined
+      },
+    })
+    const createStore = () =>
+      configureStore({
+        reducer: { api: api.reducer },
+        middleware: (gDM) => gDM().concat(api.middleware),
+      })
+    return { api, donor: createStore(), store: createStore() }
+  }
+
+  test('restores settled queries with their tags, but not running ones', async () => {
+    const { api, donor, store } = setupRehydration()
+    const { getThing } = api.endpoints
+    await donor.dispatch(getThing.initiate('done'))
+    await donor.dispatch(getThing.initiate('failed'))
+    donor.dispatch(getThing.initiate('pending'))
+    const snapshot = donor.getState()
+
+    store.dispatch(rehydrateAction(snapshot))
+    const configBefore = store.getState().api.config
+    store.dispatch(rehydrateAction(snapshot))
+
+    const state = store.getState()
+    expect(getThing.select('done')(state).data).toBe('done')
+    expect(getThing.select('failed')(state).error).toBe('failed')
+    expect(getThing.select('pending')(state).status).toBe('uninitialized')
+    // redux-persist only merges slices whose reference changed
+    expect(state.api.config).not.toBe(configBefore)
+
+    expect(
+      api.util
+        .selectInvalidatedBy(state, [{ type: 'Thing', id: 'done' }])
+        .map((entry) => entry.originalArgs),
+    ).toEqual(['done'])
+    expect(state.api.provided.tags.Thing.done).toEqual(['getThing("done")'])
+  })
+
+  test('restores only settled mutations that have a fixedCacheKey', async () => {
+    const { api, donor, store } = setupRehydration()
+    const { update } = api.endpoints
+    await donor.dispatch(update.initiate('a', { fixedCacheKey: 'done' }))
+    await donor.dispatch(update.initiate('failed', { fixedCacheKey: 'failed' }))
+    donor.dispatch(update.initiate('pending', { fixedCacheKey: 'pending' }))
+    await donor.dispatch(update.initiate('b'))
+    expect(Object.keys(donor.getState().api.mutations)).toHaveLength(4)
+
+    store.dispatch(rehydrateAction(donor.getState()))
+
+    const { mutations } = store.getState().api
+    expect(Object.keys(mutations).sort()).toEqual(['done', 'failed'])
+    expect(mutations.done?.data).toBe('a')
+    expect(mutations.failed?.error).toBe('failed')
+  })
+})
+
 describe('mutation cache entry writes', () => {
+  test('a mutation replaced by a newer one with the same fixedCacheKey does not write its error', async () => {
+    const settle: Record<
+      string,
+      (result: { data: string } | { error: string }) => void
+    > = {}
+    const api = createApi({
+      baseQuery: fakeBaseQuery<string>(),
+      endpoints: (build) => ({
+        update: build.mutation<string, string>({
+          queryFn: (arg) =>
+            new Promise((resolve) => {
+              settle[arg] = resolve
+            }),
+        }),
+      }),
+    })
+    const { store } = setupApiStore(api, undefined, {
+      withoutTestLifecycles: true,
+    })
+    const start = (arg: string) =>
+      store.dispatch(
+        api.endpoints.update.initiate(arg, { fixedCacheKey: 'shared' }),
+      )
+    const older = start('older')
+    const newer = start('newer')
+
+    settle.older({ error: 'failed' })
+    expect(await older).toEqual({ error: 'failed' })
+    expect(store.getState().api.mutations.shared).toMatchObject({
+      status: 'pending',
+      requestId: newer.requestId,
+    })
+
+    settle.newer({ data: 'saved' })
+    await newer
+    expect(store.getState().api.mutations.shared).toMatchObject({
+      status: 'fulfilled',
+      data: 'saved',
+    })
+  })
+
   test('a mutation result replaces data without structural sharing', async () => {
     const api = createApi({
       baseQuery: fakeBaseQuery(),

@@ -1,6 +1,10 @@
 import type { Middleware, Reducer, UnknownAction } from '@reduxjs/toolkit'
 import { configureStore, createAction } from '@reduxjs/toolkit'
-import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query'
+import {
+  createApi,
+  fakeBaseQuery,
+  fetchBaseQuery,
+} from '@reduxjs/toolkit/query'
 import type { CombinedState, QueryCacheKey } from '@reduxjs/toolkit/query'
 import {
   THIRTY_TWO_BIT_MAX_INT,
@@ -353,6 +357,24 @@ describe('removal timer behavior', () => {
     expect(store.getState().api.queries[key]).toBeUndefined()
   })
 
+  // https://github.com/vercel/swr/pull/4252
+  test('unsubscribing twice does not remove another subscriber', async () => {
+    const { store, api } = storeForApi(makeApi())
+
+    const first = store.dispatch(api.endpoints.getThing.initiate('a'))
+    const second = store.dispatch(api.endpoints.getThing.initiate('a'))
+    await Promise.all([first, second])
+
+    first.unsubscribe()
+    first.unsubscribe()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(store.getState().api.queries[key]?.data).toBe('data-a')
+
+    second.unsubscribe()
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(store.getState().api.queries[key]).toBeUndefined()
+  })
+
   test('a new subscriber clears the pending removal timer', async () => {
     const { store, api } = storeForApi(makeApi())
 
@@ -423,6 +445,72 @@ describe('removal timer behavior', () => {
     expect(store.getState().api.queries[key]).toBeDefined()
     await vi.advanceTimersByTimeAsync(2_000)
     expect(store.getState().api.queries[key]).toBeUndefined()
+  })
+
+  test('a failed request with no subscribers is collected after keepUnusedDataFor', async () => {
+    const api = createApi({
+      baseQuery: fakeBaseQuery<string>(),
+      endpoints: (build) => ({
+        getThing: build.query<string, string>({
+          queryFn: () => ({ error: 'failed' }),
+        }),
+      }),
+    })
+    const { store } = storeForApi(api)
+
+    await store.dispatch(
+      api.endpoints.getThing.initiate('a', { subscribe: false }),
+    )
+    expect(store.getState().api.queries[key]?.error).toBe('failed')
+
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(store.getState().api.queries[key]).toBeDefined()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(store.getState().api.queries[key]).toBeUndefined()
+  })
+
+  test('an entry rehydrated before its endpoint is injected uses the global keepUnusedDataFor', async () => {
+    const { store: donor, api: donorApi } = storeForApi(makeApi())
+    await donor.dispatch(
+      donorApi.endpoints.getThing.initiate('a', { subscribe: false }),
+    )
+
+    const api = createApi({
+      baseQuery: async () => ({ data: null }),
+      keepUnusedDataFor: 10,
+      endpoints: () => ({}),
+      extractRehydrationInfo(
+        action,
+      ): CombinedState<{}, never, 'api'> | undefined {
+        return rehydrate.match(action) ? action.payload.api : undefined
+      },
+    })
+    const { store } = storeForApi(api)
+    const getEntry = () =>
+      (store.getState().api.queries as Record<string, unknown>)[key]
+
+    store.dispatch(rehydrate({ api: donor.getState().api }))
+    await vi.advanceTimersByTimeAsync(9_000)
+    expect(getEntry()).toBeDefined()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(getEntry()).toBeUndefined()
+  })
+
+  test('a keepUnusedDataFor longer than a 32-bit timer does not remove the entry right away', async () => {
+    const api = createApi({
+      baseQuery: async (arg: string) => ({ data: `data-${arg}` }),
+      keepUnusedDataFor: THIRTY_TWO_BIT_MAX_INT,
+      endpoints: (build) => ({
+        getThing: build.query<string, string>({ query: (arg) => arg }),
+      }),
+    })
+    const { store } = storeForApi(api)
+
+    await store.dispatch(
+      api.endpoints.getThing.initiate('a', { subscribe: false }),
+    )
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(store.getState().api.queries[key]?.data).toBe('data-a')
   })
 
   test('mutation results are never collected, whatever keepUnusedDataFor is', async () => {

@@ -14,11 +14,15 @@ const postsAdapter = createEntityAdapter<Post>()
 let serverTitle = original.title
 
 const api = createApi({
-  baseQuery: fakeBaseQuery(),
-  tagTypes: ['Post'],
+  baseQuery: fakeBaseQuery<string>(),
+  tagTypes: ['Post', 'Retry'],
   endpoints: (build) => ({
     getPost: build.query<Post, number>({
       queryFn: (id) => ({ data: { ...original, id, title: serverTitle } }),
+    }),
+    getFailedPost: build.query<Post, void>({
+      queryFn: () => ({ error: 'offline' }),
+      providesTags: (_, error) => (error ? ['Retry'] : []),
     }),
     getPosts: build.query<Post[], void>({
       queryFn: () => ({ data: [original, { ...original, id: 2 }] }),
@@ -123,7 +127,7 @@ describe('undo', () => {
   )
 
   test.each(['missing', 'unchanged'] as const)(
-    'does not dispatch a guarded undo for a %s update',
+    'does not dispatch an undo when the cache entry is %s',
     async (scenario) => {
       const { store } = storeRef
       if (scenario === 'unchanged') {
@@ -140,9 +144,28 @@ describe('undo', () => {
       const actionsBefore = store.getState().actions.length
 
       patch.undo({ ifUnchanged: true })
+      patch.undo()
       expect(store.getState().actions).toHaveLength(actionsBefore)
     },
   )
+
+  test('undoing an empty update preserves error tags for retries', async () => {
+    const { store } = storeRef
+    await store.dispatch(api.endpoints.getFailedPost.initiate())
+    const retryable = () =>
+      api.util.selectInvalidatedBy(store.getState(), ['Retry'])
+    expect(retryable()).toHaveLength(1)
+
+    const patch = store.dispatch(
+      api.util.updateQueryData('getFailedPost', undefined, (draft) => {
+        draft.title = 'optimistic'
+      }),
+    )
+    expect(patch.inversePatches).toEqual([])
+    patch.undo()
+
+    expect(retryable()).toHaveLength(1)
+  })
 
   test('checks only the patched cache entry', async () => {
     const { store } = storeRef
