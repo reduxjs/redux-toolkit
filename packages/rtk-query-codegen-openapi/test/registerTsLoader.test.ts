@@ -17,6 +17,22 @@ function requireWithout(...hidden: string[]): NodeJS.Require {
   return fakeRequire;
 }
 
+function stubNativeTypeStripping(value: 'strip' | 'transform' | false) {
+  const original = Object.getOwnPropertyDescriptor(process.features, 'typescript');
+  Object.defineProperty(process.features, 'typescript', {
+    configurable: true,
+    enumerable: true,
+    value,
+  });
+  return () => {
+    if (original) {
+      Object.defineProperty(process.features, 'typescript', original);
+    } else {
+      Reflect.deleteProperty(process.features, 'typescript');
+    }
+  };
+}
+
 describe('registerTsLoader', () => {
   test('falls back to tsx when esbuild-runner and ts-node are not installed', () => {
     expect(registerTsLoader([requireWithout('esbuild-runner', 'ts-node')])).toBe('tsx');
@@ -31,6 +47,20 @@ describe('registerTsLoader', () => {
   });
 
   test('returns undefined when no loader is installed', () => {
-    expect(registerTsLoader([requireWithout('esbuild-runner', 'ts-node', 'tsx')])).toBeUndefined();
+    const restore = stubNativeTypeStripping(false);
+    try {
+      expect(registerTsLoader([requireWithout('esbuild-runner', 'ts-node', 'tsx')])).toBeUndefined();
+    } finally {
+      restore();
+    }
+  });
+
+  test('falls back to Node native type stripping when no external loader is installed', () => {
+    const restore = stubNativeTypeStripping('strip');
+    try {
+      expect(registerTsLoader([requireWithout('esbuild-runner', 'ts-node', 'tsx')])).toBe('native');
+    } finally {
+      restore();
+    }
   });
 });
