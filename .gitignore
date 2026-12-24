@@ -4,8 +4,8 @@ node_modules
 # Dist and query are both build output folders
 dist*/
 # But don't ignore the RTK Query source
-lib
-es
+/lib
+/es
 
 .yalc
 yalc.lock
