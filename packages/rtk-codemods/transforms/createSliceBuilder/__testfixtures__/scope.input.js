@@ -40,3 +40,13 @@ async function setupMethod() {
     }
   })
 }
+
+const asyncSlice = createSlice({
+  name: 'async',
+  initialState,
+  extraReducers: {
+    async [loaded.type](state) {
+      await save(state)
+    }
+  }
+})

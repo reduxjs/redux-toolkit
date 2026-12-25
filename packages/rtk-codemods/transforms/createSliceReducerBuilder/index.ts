@@ -1,6 +1,5 @@
 import type { ExpressionKind } from 'ast-types/gen/kinds'
 import type {
-  ASTPath,
   JSCodeshift,
   ObjectExpression,
   ObjectProperty,
@@ -22,8 +21,7 @@ function creatorCall(j: JSCodeshift, ...rest: CreatorCallRestArguments) {
 }
 
 // Moving the object into a callback changes what these mean: a name that the
-// callback's `create` parameter shadows, and `await` or `yield` outside of a
-// function
+// callback's `create` parameter shadows, and `await` or `yield`
 function dependsOnScope(j: JSCodeshift, defNode: ObjectExpression) {
   const root = j(defNode)
   const isShadowed = root
@@ -33,17 +31,10 @@ function dependsOnScope(j: JSCodeshift, defNode: ObjectExpression) {
         (name === 'key' || name === 'property') && !parent.node.computed
       return !isPropertyName
     })
-  const isInFunction = (path: ASTPath) => {
-    for (let p = path; p.parent; p = p.parent) {
-      // The computed key of a method is not part of its function
-      if (j.Function.check(p.parent.node) && p.name !== 'key') return true
-    }
-    return false
-  }
   return (
     isShadowed ||
-    root.find(j.AwaitExpression).some((path) => !isInFunction(path)) ||
-    root.find(j.YieldExpression).some((path) => !isInFunction(path))
+    root.find(j.AwaitExpression).size() > 0 ||
+    root.find(j.YieldExpression).size() > 0
   )
 }
 
@@ -82,6 +73,7 @@ export function reducerPropsToBuilderExpression(
                 case 'ObjectMethod': {
                   const { key, params, body } = objProp
                   if (
+                    !objProp.computed &&
                     key.type === 'Identifier' &&
                     (key.name === 'reducer' || key.name === 'prepare')
                   ) {
@@ -109,6 +101,7 @@ export function reducerPropsToBuilderExpression(
                   }
 
                   if (
+                    !objProp.computed &&
                     key.type === 'Identifier' &&
                     (key.name === 'reducer' || key.name === 'prepare') &&
                     finalExpression

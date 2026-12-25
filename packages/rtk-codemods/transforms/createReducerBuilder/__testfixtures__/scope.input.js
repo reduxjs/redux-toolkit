@@ -30,3 +30,9 @@ async function setupMethod() {
     }
   })
 }
+
+createReducer(initialState, {
+  async [loaded.type](state) {
+    await save(state)
+  }
+})

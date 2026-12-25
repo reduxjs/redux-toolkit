@@ -48,3 +48,24 @@ async function setupMethod() {
     }
   })
 }
+
+const asyncSlice = createSlice({
+  name: 'async',
+  initialState,
+  reducers: {
+    async load(state) {
+      await save(state)
+    }
+  }
+})
+
+const computedRoleSlice = createSlice({
+  name: 'computedRole',
+  initialState,
+  reducers: {
+    add: {
+      reducer: (state) => state,
+      [prepare]: (payload) => ({ payload })
+    }
+  }
+})
