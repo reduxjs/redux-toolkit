@@ -424,7 +424,7 @@ Use [`@rtk-query/graphql-request-base-query`](https://www.npmjs.com/package/@rtk
 npm install @rtk-query/graphql-request-base-query graphql@16
 ```
 
-Pass your GraphQL server's URL to `graphqlRequestBaseQuery` using the `url` option. If you already have a `GraphQLClient` instance, you can pass `{ client }` instead.
+Pass your GraphQL server's absolute URL to `graphqlRequestBaseQuery` using the `url` option. If you already have a `GraphQLClient` instance, you can pass `{ client }` instead.
 
 Each endpoint's `query` returns a `document` (a string or a parsed GraphQL document) and optional `variables`. Here, `getPost` passes the post ID as a variable so it can reuse the same query for every post.
 
@@ -439,7 +439,7 @@ interface Post {
 
 export const api = createApi({
   // highlight-next-line
-  baseQuery: graphqlRequestBaseQuery({ url: '/graphql' }),
+  baseQuery: graphqlRequestBaseQuery({ url: 'https://example.com/graphql' }),
   endpoints: (build) => ({
     getPost: build.query<Post, string>({
       query: (id) => ({
@@ -841,7 +841,7 @@ interface Post {
 }
 
 export const api = createApi({
-  baseQuery: graphqlRequestBaseQuery({ url: '/graphql' }),
+  baseQuery: graphqlRequestBaseQuery({ url: 'https://example.com/graphql' }),
   endpoints: (build) => ({
     getPosts: build.query<Post[], void>({
       query: () => ({

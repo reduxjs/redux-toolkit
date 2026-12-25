@@ -3,7 +3,10 @@ import { factory, primaryKey } from '@mswjs/data'
 import faker from 'faker'
 import { graphql } from 'msw'
 import { postStatuses } from '../app/services/posts'
-import type { Pagination, Post } from '../app/services/posts'
+import type { Pagination, Post, PostResponse } from '../app/services/posts'
+
+const getRandomStatus = () =>
+  postStatuses[Math.floor(Math.random() * postStatuses.length)]
 
 const db = factory({
   post: {
@@ -12,14 +15,11 @@ const db = factory({
     title: String,
     author: String,
     content: String,
-    status: String,
+    status: getRandomStatus,
     created_at: String,
     updated_at: String,
   },
 })
-
-const getRandomStatus = () =>
-  postStatuses[Math.floor(Math.random() * postStatuses.length)]
 
 const createPostData = (): Post => {
   const date = faker.date.past().toISOString()
@@ -68,5 +68,10 @@ export const handlers = [
       }),
     )
   }),
-  ...db.post.toHandlers('graphql'),
+  graphql.query<PostResponse, { id: string }>('GetPost', (req, res, ctx) => {
+    const post = db.post.findFirst({
+      where: { id: { equals: req.variables.id } },
+    })
+    return res(ctx.data({ post }))
+  }),
 ] as const
