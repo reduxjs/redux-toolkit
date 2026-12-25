@@ -4,7 +4,9 @@ const slice = createSlice({
   extraReducers: {
     builder: (state) => {
       state.builder = true
-    }
+    },
+    42: reducer,
+    [43]: reducer
   }
 })
 
@@ -23,6 +25,18 @@ async function setup() {
     initialState,
     extraReducers: {
       [loaded.type]: await loadReducer()
+    }
+  })
+}
+
+async function setupMethod() {
+  return createSlice({
+    name: 'method',
+    initialState,
+    extraReducers: {
+      [await loadType()](state) {
+        return state
+      }
     }
   })
 }

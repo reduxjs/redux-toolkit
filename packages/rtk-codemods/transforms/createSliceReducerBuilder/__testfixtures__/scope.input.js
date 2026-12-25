@@ -36,3 +36,15 @@ async function setup() {
     }
   })
 }
+
+async function setupMethod() {
+  return createSlice({
+    name: 'method',
+    initialState,
+    reducers: {
+      [await loadType()](state) {
+        return state
+      }
+    }
+  })
+}

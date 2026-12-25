@@ -34,8 +34,9 @@ function dependsOnScope(j: JSCodeshift, defNode: ObjectExpression) {
       return !isPropertyName
     })
   const isInFunction = (path: ASTPath) => {
-    for (let p = path.parent; p; p = p.parent) {
-      if (j.Function.check(p.node)) return true
+    for (let p = path; p.parent; p = p.parent) {
+      // The computed key of a method is not part of its function
+      if (j.Function.check(p.parent.node) && p.name !== 'key') return true
     }
     return false
   }

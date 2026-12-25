@@ -6,6 +6,9 @@ const slice = createSlice({
     builder.addCase("builder", (state) => {
       state.builder = true
     });
+
+    builder.addCase("42", reducer);
+    builder.addCase("43", reducer);
   }
 })
 
@@ -24,6 +27,18 @@ async function setup() {
     initialState,
     extraReducers: {
       [loaded.type]: await loadReducer()
+    }
+  })
+}
+
+async function setupMethod() {
+  return createSlice({
+    name: 'method',
+    initialState,
+    extraReducers: {
+      [await loadType()](state) {
+        return state
+      }
     }
   })
 }
