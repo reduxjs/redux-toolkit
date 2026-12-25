@@ -3,6 +3,8 @@ import type {
   ExpressionStatement,
   JSCodeshift,
   ObjectExpression,
+  ObjectMethod,
+  ObjectProperty,
   Transform
 } from 'jscodeshift'
 import type { TestOptions } from 'jscodeshift/src/testUtils'
@@ -20,6 +22,45 @@ function wrapInAddCaseExpression(
   )
 }
 
+// A spread has no `addCase` equivalent, so objects that contain one are left
+// for the user to convert, instead of losing the spread reducers
+function hasSpread(defNode: ObjectExpression) {
+  return defNode.properties.some(
+    (property) =>
+      property.type === 'SpreadElement' || property.type === 'SpreadProperty'
+  )
+}
+
+// Moving the object into a callback changes what these mean: a name that the
+// callback's `builder` parameter shadows, and `await` or `yield`
+function dependsOnScope(j: JSCodeshift, defNode: ObjectExpression) {
+  const root = j(defNode)
+  const isShadowed = root
+    .find(j.Identifier, { name: 'builder' })
+    .some(({ name, parent }) => {
+      const isPropertyName =
+        (name === 'key' || name === 'property') && !parent.node.computed
+      return !isPropertyName
+    })
+  return (
+    isShadowed ||
+    root.find(j.AwaitExpression).size() > 0 ||
+    root.find(j.YieldExpression).size() > 0
+  )
+}
+
+// `{ increment: reducer }` handles the action type "increment", while
+// `{ [increment]: reducer }` handles the value of `increment`
+function getActionType(
+  j: JSCodeshift,
+  { key, computed }: ObjectMethod | ObjectProperty
+) {
+  if (key.type === 'NumericLiteral') return j.stringLiteral(String(key.value))
+  return !computed && key.type === 'Identifier'
+    ? j.stringLiteral(key.name)
+    : key
+}
+
 export function reducerPropsToBuilderExpression(
   j: JSCodeshift,
   defNode: ObjectExpression
@@ -29,29 +70,34 @@ export function reducerPropsToBuilderExpression(
     let addCaseArgs: (ExpressionKind | SpreadElementKind)[] = []
     switch (property.type) {
       case 'ObjectMethod': {
-        const { key, params, body } = property
+        const { params, body } = property
         if (body) {
-          addCaseArgs = [key, j.arrowFunctionExpression(params, body)]
+          addCaseArgs = [
+            getActionType(j, property),
+            j.arrowFunctionExpression(params, body)
+          ]
         }
         break
       }
       case 'ObjectProperty': {
-        const { key } = property
+        const { value } = property
+        const actionType = getActionType(j, property)
 
-        switch (property.value.type) {
+        switch (value.type) {
           case 'ArrowFunctionExpression':
           case 'FunctionExpression': {
-            const { params, body } = property.value
+            const { params, body } = value
             if (body) {
-              addCaseArgs = [key, j.arrowFunctionExpression(params, body)]
+              addCaseArgs = [
+                actionType,
+                j.arrowFunctionExpression(params, body)
+              ]
             }
             break
           }
-          case 'Identifier':
-          case 'MemberExpression': {
-            const { value } = property
-            addCaseArgs = [key, value]
-            break
+          default: {
+            // `addCase` accepts any expression that evaluates to a reducer
+            addCaseArgs = [actionType, value as ExpressionKind]
           }
         }
       }
@@ -75,6 +121,10 @@ const transform: Transform = (file, api) => {
     .find(j.CallExpression, {
       callee: { name: 'createReducer' },
       arguments: [{}, { type: 'ObjectExpression' }]
+    })
+    .filter((path) => {
+      const reducers = path.node.arguments[1] as ObjectExpression
+      return !hasSpread(reducers) && !dependsOnScope(j, reducers)
     })
     .forEach((path) => {
       const reducerObjectExpression = path.node.arguments[1] as ObjectExpression

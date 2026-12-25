@@ -25,12 +25,12 @@ createReducer(todoInitialState, (builder) => {
         // stuff
     });
 
-    builder.addCase(todoAdded1f, (state, action) => {
+    builder.addCase("todoAdded1f", (state, action) => {
         //stuff
     });
 
     builder.addCase(todoAdded1g, addOne);
-    builder.addCase(todoAdded1h, todoAdapter.addOne);
+    builder.addCase("todoAdded1h", todoAdapter.addOne);
 });
 
 createReducer(todoInitialState, (builder) => {
