@@ -1,5 +1,6 @@
 import type { ExpressionKind, SpreadElementKind } from 'ast-types/gen/kinds'
 import type {
+  ASTPath,
   ExpressionStatement,
   JSCodeshift,
   ObjectExpression,
@@ -28,6 +29,31 @@ function hasSpread(defNode: ObjectExpression) {
   return defNode.properties.some(
     (property) =>
       property.type === 'SpreadElement' || property.type === 'SpreadProperty'
+  )
+}
+
+// Moving the object into a callback changes what these mean: a name that the
+// callback's `builder` parameter shadows, and `await` or `yield` outside of a
+// function
+function dependsOnScope(j: JSCodeshift, defNode: ObjectExpression) {
+  const root = j(defNode)
+  const isShadowed = root
+    .find(j.Identifier, { name: 'builder' })
+    .some(({ name, parent }) => {
+      const isPropertyName =
+        (name === 'key' || name === 'property') && !parent.node.computed
+      return !isPropertyName
+    })
+  const isInFunction = (path: ASTPath) => {
+    for (let p = path.parent; p; p = p.parent) {
+      if (j.Function.check(p.node)) return true
+    }
+    return false
+  }
+  return (
+    isShadowed ||
+    root.find(j.AwaitExpression).some((path) => !isInFunction(path)) ||
+    root.find(j.YieldExpression).some((path) => !isInFunction(path))
   )
 }
 
@@ -112,7 +138,8 @@ const transform: Transform = (file, api) => {
           p.key.type === 'Identifier' &&
           p.key.name === 'extraReducers' &&
           p.value.type === 'ObjectExpression' &&
-          !hasSpread(p.value)
+          !hasSpread(p.value) &&
+          !dependsOnScope(j, p.value)
       )
     })
     .forEach((path) => {

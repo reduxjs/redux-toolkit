@@ -4,7 +4,7 @@ Rewrites uses of the `extraReducers` "object" syntax for Redux Toolkit's `create
 
 Should work with both JS and TS files.
 
-An `extraReducers` object that contains a spread (`...sharedReducers`) is left as it is, because the builder has no equivalent for it. Convert those by hand.
+An `extraReducers` object that contains a spread (`...sharedReducers`) is left as it is, because the builder has no equivalent for it. The same goes for an object that uses `await`, `yield` or a variable called `builder`, which would mean something else inside the callback. Convert those by hand.
 
 ## Usage
 
@@ -165,7 +165,7 @@ const slice1 = createSlice({
       // stuff
     })
 
-    builder.addCase("todoAdded1f", (state, action) => {
+    builder.addCase('todoAdded1f', (state, action) => {
       //stuff
     })
   }

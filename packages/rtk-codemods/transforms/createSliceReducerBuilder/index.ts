@@ -1,5 +1,6 @@
 import type { ExpressionKind } from 'ast-types/gen/kinds'
 import type {
+  ASTPath,
   JSCodeshift,
   ObjectExpression,
   ObjectProperty,
@@ -17,6 +18,31 @@ function creatorCall(j: JSCodeshift, ...rest: CreatorCallRestArguments) {
   return j.callExpression(
     j.memberExpression(j.identifier('create'), j.identifier(type)),
     restArgs
+  )
+}
+
+// Moving the object into a callback changes what these mean: a name that the
+// callback's `create` parameter shadows, and `await` or `yield` outside of a
+// function
+function dependsOnScope(j: JSCodeshift, defNode: ObjectExpression) {
+  const root = j(defNode)
+  const isShadowed = root
+    .find(j.Identifier, { name: 'create' })
+    .some(({ name, parent }) => {
+      const isPropertyName =
+        (name === 'key' || name === 'property') && !parent.node.computed
+      return !isPropertyName
+    })
+  const isInFunction = (path: ASTPath) => {
+    for (let p = path.parent; p; p = p.parent) {
+      if (j.Function.check(p.node)) return true
+    }
+    return false
+  }
+  return (
+    isShadowed ||
+    root.find(j.AwaitExpression).some((path) => !isInFunction(path)) ||
+    root.find(j.YieldExpression).some((path) => !isInFunction(path))
   )
 }
 
@@ -162,7 +188,8 @@ const transform: Transform = (file, api) => {
           p.type === 'ObjectProperty' &&
           p.key.type === 'Identifier' &&
           p.key.name === 'reducers' &&
-          p.value.type === 'ObjectExpression'
+          p.value.type === 'ObjectExpression' &&
+          !dependsOnScope(j, p.value)
       )
     })
     .forEach((path) => {
