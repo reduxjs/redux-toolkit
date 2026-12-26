@@ -3,6 +3,7 @@
 ![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/reduxjs/redux-toolkit/tests.yml?style=flat-square)
 [![npm version](https://img.shields.io/npm/v/@reduxjs/toolkit.svg?style=flat-square)](https://www.npmjs.com/package/@reduxjs/toolkit)
 [![npm downloads](https://img.shields.io/npm/dm/@reduxjs/toolkit.svg?style=flat-square&label=RTK+downloads)](https://www.npmjs.com/package/@reduxjs/toolkit)
+[![Socket Badge](https://badge.socket.dev/npm/package/@reduxjs/toolkit?badgeStyle=flat-square)](https://socket.dev/npm/package/@reduxjs/toolkit)
 
 **The official, opinionated, batteries-included toolset for efficient Redux development**
 
