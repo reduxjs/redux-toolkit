@@ -27,6 +27,7 @@ async function defaultBackoff(
   attempt: number = 0,
   maxRetries: number = 5,
   signal?: AbortSignal,
+  result?: { error: unknown; meta?: unknown },
 ) {
   const attempts = Math.min(attempt, maxRetries)
 
@@ -76,6 +77,7 @@ export type RetryOptions = {
     attempt: number,
     maxRetries: number,
     signal?: AbortSignal,
+    result?: { error: unknown; meta?: unknown },
   ) => Promise<void>
 } & (
   | {
@@ -201,7 +203,12 @@ const retryWithBackoff: BaseQueryEnhancer<
         // Check if aborted before backoff
         failIfAborted(api.signal)
 
-        await options.backoff(retry, options.maxRetries, api.signal)
+        await options.backoff(
+          retry,
+          options.maxRetries,
+          api.signal,
+          e instanceof HandledError ? e.value : undefined,
+        )
       } catch (handlerError: any) {
         // If the request was aborted, exit the retry loop
         failIfAborted(api.signal)

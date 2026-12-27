@@ -43,4 +43,15 @@ describe('type tests', () => {
     expectTypeOf(typedFail).parameter(0).not.toBeString()
     expectTypeOf(typedFail).parameter(1).not.toExtend<{}>()
   })
+  test('backoff accepts failed result as 4th arg', () => {
+    const backoff = async (
+      _attempt: number,
+      _maxRetries: number,
+      _signal: AbortSignal | undefined,
+      _result: { error: unknown; meta?: unknown } | undefined,
+    ) => {}
+
+    expectTypeOf(backoff).toExtend<NonNullable<RetryOptions['backoff']>>()
+    retry(fetchBaseQuery({ baseUrl: '/' }), { backoff })
+  })
 })
