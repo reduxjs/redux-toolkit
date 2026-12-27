@@ -261,37 +261,42 @@ const defaultValidateStatus = (response: Response) =>
 
 ### Setting the body
 
-By default, `fetchBaseQuery` assumes that every request you make will be `json`, so in those cases all you have to do is set the `url` and pass a `body` object when appropriate. For other implementations, you can manually set the `Headers` to specify the content type.
+Choose the `body` value based on what your endpoint expects.
 
-#### json
+- For **JSON**, pass a plain object or an array. By default, `fetchBaseQuery` sets `Content-Type` to `application/json` and calls `JSON.stringify` for you.
+- For **plain text**, pass a string. If you set `Content-Type` to `text/plain` and pass a plain object, the server receives `[object Object]`.
+- For **file uploads**, pass a `FormData` instance directly as the body. Leave out `Content-Type` so `fetch` can generate the multipart boundary. You don't need a `formData` flag.
 
-```ts no-transpile
- // omitted
+```ts title="Sending JSON, text, and multipart requests"
+import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query'
+
+export const profileApi = createApi({
+  baseQuery: fetchBaseQuery({ baseUrl: '/api/' }),
   endpoints: (build) => ({
-    updateUser: build.query({
-      query: (user: Record<string, string>) => ({
-        url: `users`,
-        method: 'PUT',
-        body: user // Body is automatically converted to json with the correct headers
+    updateProfile: build.mutation<void, { name: string }>({
+      query: (profile) => ({
+        url: 'profile',
+        method: 'PATCH',
+        body: profile,
       }),
     }),
-```
-
-#### text
-
-```ts no-transpile
- // omitted
-  endpoints: (build) => ({
-    updateUser: build.query({
-      query: (user: Record<string, string>) => ({
-        url: `users`,
+    updateBio: build.mutation<void, string>({
+      query: (bio) => ({
+        url: 'profile/bio',
         method: 'PUT',
-        headers: {
-            'content-type': 'text/plain',
-        },
-        body: user
+        headers: { 'content-type': 'text/plain' },
+        body: bio,
       }),
     }),
+    uploadAvatar: build.mutation<void, File>({
+      query: (file) => {
+        const body = new FormData()
+        body.append('avatar', file)
+        return { url: 'profile/avatar', method: 'POST', body }
+      },
+    }),
+  }),
+})
 ```
 
 ### Setting the query string
