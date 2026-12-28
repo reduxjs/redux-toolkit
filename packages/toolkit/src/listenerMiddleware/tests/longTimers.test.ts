@@ -31,8 +31,12 @@ describe('listener timers longer than the maximum timer delay', () => {
     listenerMiddleware.startListening({
       actionCreator: start,
       effect: async (_, api) => {
-        await wait(api)
-        finished = true
+        try {
+          await wait(api)
+        } finally {
+          // also set when the wait is rejected
+          finished = true
+        }
       },
     })
     store.dispatch(start())
