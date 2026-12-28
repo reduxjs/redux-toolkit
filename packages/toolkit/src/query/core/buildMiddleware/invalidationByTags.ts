@@ -14,6 +14,7 @@ import type { CombinedState, QueryCacheKey } from '../apiState'
 import { QueryStatus, STATUS_UNINITIALIZED } from '../apiState'
 import { isUpsertQuery } from '../buildInitiate'
 import { calculateProvidedByThunk } from '../buildThunks'
+import { getKeyRequest } from './runtime'
 import type {
   SubMiddlewareApi,
   InternalHandlerBuilder,
@@ -60,7 +61,12 @@ export const buildInvalidationByTagsHandler: InternalHandlerBuilder = ({
 
   const handler: ApiMiddlewareInternalHandler = (action, mwApi) => {
     if (queryThunk.pending.match(action)) {
-      pendingRequestIds.add(action.meta.requestId)
+      if (
+        !isUpsertQuery(action.meta.arg) ||
+        ownsEntry(action.meta.arg.queryCacheKey, action.meta.requestId, mwApi)
+      ) {
+        pendingRequestIds.add(action.meta.requestId)
+      }
       runtime.lastSeq = Math.max(runtime.lastSeq, action.meta.seq)
       if (isImmediate(mwApi)) {
         runtime.runningQuerySeqs.set(action.meta.requestId, action.meta.seq)
@@ -121,6 +127,17 @@ export const buildInvalidationByTagsHandler: InternalHandlerBuilder = ({
         mwApi,
       )
     }
+  }
+
+  // An upsert that updates an existing entry does not hold back invalidation,
+  // because it does not own that entry's request state
+  function ownsEntry(
+    queryCacheKey: QueryCacheKey,
+    requestId: string,
+    mwApi: SubMiddlewareApi,
+  ) {
+    const entry = mwApi.getState()[reducerPath].queries[queryCacheKey]
+    return entry?.status === 'pending' && entry.requestId === requestId
   }
 
   function hasPendingRequests() {
@@ -234,7 +251,11 @@ export const buildInvalidationByTagsHandler: InternalHandlerBuilder = ({
 
     context.batch(() => {
       for (const { queryCacheKey } of toInvalidate) {
-        const request = runtime.queries.get(queryCacheKey)?.request
+        const request = getKeyRequest(
+          runtime,
+          queryCacheKey,
+          state.queries[queryCacheKey],
+        )
         if (request) {
           runtime.invalidatedRequestIds.add(request.requestId)
         } else {

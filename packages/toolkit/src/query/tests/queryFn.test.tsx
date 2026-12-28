@@ -9,7 +9,11 @@ import type {
   FetchBaseQueryError,
   QuerySubState,
 } from '@reduxjs/toolkit/query'
-import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query'
+import {
+  createApi,
+  fakeBaseQuery,
+  fetchBaseQuery,
+} from '@reduxjs/toolkit/query'
 
 describe('queryFn base implementation tests', () => {
   const baseQuery: BaseQueryFn<string, { wrappedByBaseQuery: string }, string> =
@@ -338,6 +342,66 @@ describe('queryFn base implementation tests', () => {
     }
 
     consoleErrorSpy.mockRestore()
+  })
+})
+
+describe('falsy errors', () => {
+  const makeStore = () => {
+    const api = createApi({
+      baseQuery: fakeBaseQuery<string | number | boolean>(),
+      endpoints: (build) => ({
+        failingQuery: build.query<string, string | number | boolean>({
+          queryFn: (error) => ({ error }),
+        }),
+        failingMutation: build.mutation<string, string | number | boolean>({
+          queryFn: (error) => ({ error }),
+        }),
+      }),
+    })
+    const { store } = setupApiStore(api, undefined, {
+      withoutTestLifecycles: true,
+    })
+    return { api, store }
+  }
+
+  // https://github.com/vercel/swr/pull/4118
+  // https://github.com/TanStack/query/pull/11305
+  test.each(['', 0, false])(
+    'a query that returns { error: %j } is an error',
+    async (error) => {
+      const { api, store } = makeStore()
+      const result = await store.dispatch(
+        api.endpoints.failingQuery.initiate(error),
+      )
+      expect(result.isSuccess).toBe(false)
+      expect(result.isError).toBe(true)
+      expect(result.error).toBe(error)
+    },
+  )
+
+  test('a mutation that returns { error: "" } rejects from unwrap', async () => {
+    const { api, store } = makeStore()
+    await expect(
+      store.dispatch(api.endpoints.failingMutation.initiate('')).unwrap(),
+    ).rejects.toBe('')
+  })
+
+  test('a result with data and { error: null } is a success', async () => {
+    const api = createApi({
+      baseQuery: (() => ({
+        data: 'ok',
+        error: null,
+      })) as unknown as BaseQueryFn,
+      endpoints: (build) => ({
+        item: build.query<string, void>({ query: () => '' }),
+      }),
+    })
+    const { store } = setupApiStore(api, undefined, {
+      withoutTestLifecycles: true,
+    })
+    const result = await store.dispatch(api.endpoints.item.initiate())
+    expect(result.isSuccess).toBe(true)
+    expect(result.data).toBe('ok')
   })
 })
 

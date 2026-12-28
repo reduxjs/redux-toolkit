@@ -533,6 +533,50 @@ describe('focus and subscription bookkeeping', () => {
     promise.unsubscribe()
   })
 
+  // https://github.com/TanStack/query/pull/9927
+  test('polling and focus still refetch after a background refetch fails', async () => {
+    vi.useFakeTimers()
+    try {
+      let response: { data: string } | { error: string } = { data: 'first' }
+      const baseQuery = vi.fn(async (_arg: string) => response)
+      const api = createApi({
+        baseQuery,
+        endpoints: (build) => ({
+          getThing: build.query<string, string>({ query: (arg) => arg }),
+        }),
+      })
+      const { store } = setupApiStore(api, undefined, {
+        withoutTestLifecycles: true,
+      })
+      const getEntry = () => store.getState().api.queries[key]
+
+      const promise = store.dispatch(
+        api.endpoints.getThing.initiate('a', {
+          subscriptionOptions: { refetchOnFocus: true, pollingInterval: 1000 },
+        }),
+      )
+      await promise
+
+      response = { error: 'offline' }
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(getEntry()?.status).toBe('rejected')
+      expect(baseQuery).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(baseQuery).toHaveBeenCalledTimes(3)
+
+      response = { data: 'recovered' }
+      store.dispatch(api.internalActions.onFocus())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(baseQuery).toHaveBeenCalledTimes(4)
+      expect(getEntry()?.data).toBe('recovered')
+
+      promise.unsubscribe()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test('a cache entry with no subscribers is kept on focus when refetchOnFocus is off globally', async () => {
     const { api, store } = makeFocusApi({ refetchOnFocus: false })
 

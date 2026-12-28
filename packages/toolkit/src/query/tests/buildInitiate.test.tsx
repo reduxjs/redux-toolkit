@@ -1,3 +1,4 @@
+import { noop } from '@internal/listenerMiddleware/utils'
 import {
   actionsReducer,
   getSubscriptionSelectors,
@@ -583,18 +584,22 @@ describe('query promise behavior', () => {
     expect(countSubscribers(promise.queryCacheKey)).toBe(0)
   })
 
-  test('upsertQueryData resolves with the written data and is not tracked as a running query', async () => {
+  test('upsertQueryData resolves with the written data and is tracked as a running query until then', async () => {
     const { store } = promiseStoreRef
 
     const upsert = store.dispatch(
       promiseApi.util.upsertQueryData('getThing', 'upserted', 'from-upsert'),
     )
 
+    const running = store.dispatch(promiseApi.util.getRunningQueriesThunk())
+    expect(running).toHaveLength(1)
+    expect(running[0].requestId).toBe(upsert.requestId)
+
+    await upsert
+
     expect(
       store.dispatch(promiseApi.util.getRunningQueriesThunk()),
     ).toHaveLength(0)
-
-    await upsert
 
     const entry = promiseApi.endpoints.getThing.select('upserted')(
       store.getState(),
@@ -783,6 +788,63 @@ describe('query dedupe and forceRefetch', () => {
 
     expect(baseQuery).toHaveBeenCalledTimes(2)
     expect(forcedValues).toEqual([false, false])
+  })
+
+  test('an error thrown by the endpoint forceRefetch callback is logged and rejects unwrap()', async () => {
+    const { store } = dedupeStoreRef
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(noop)
+    forceRefetchCallback.mockImplementation(() => {
+      throw new Error('forceRefetch failed')
+    })
+
+    const promise = store.dispatch(
+      dedupeApi.endpoints.withForceCallback.initiate('throws', {
+        subscribe: false,
+      }),
+    )
+    const result = await promise
+
+    expect(baseQuery).not.toHaveBeenCalled()
+    expect(result).toMatchObject({
+      isError: true,
+      error: { name: 'Error', message: 'forceRefetch failed' },
+    })
+    await expect(promise.unwrap()).rejects.toMatchObject({
+      message: 'forceRefetch failed',
+    })
+    expect(consoleErrorSpy).toHaveBeenCalledTimes(1)
+    expect(consoleErrorSpy.mock.calls[0]).toMatchObject([
+      `An error was thrown while checking whether to start a request for the endpoint "withForceCallback".`,
+      { message: 'forceRefetch failed' },
+    ])
+
+    consoleErrorSpy.mockRestore()
+  })
+
+  test('a cache hit skipped by the endpoint forceRefetch callback resolves the cached data without logging', async () => {
+    const { store } = dedupeStoreRef
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(noop)
+
+    await store.dispatch(
+      dedupeApi.endpoints.withForceCallback.initiate('cached', {
+        subscribe: false,
+      }),
+    )
+    const result = await store.dispatch(
+      dedupeApi.endpoints.withForceCallback.initiate('cached', {
+        subscribe: false,
+      }),
+    )
+
+    expect(forceRefetchCallback).toHaveBeenCalledTimes(2)
+    expect(baseQuery).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({
+      isSuccess: true,
+      data: 'data-cached',
+    })
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+
+    consoleErrorSpy.mockRestore()
   })
 
   test('a subscribing cache hit adds a subscription without dispatching a rejected action to reducers', async () => {

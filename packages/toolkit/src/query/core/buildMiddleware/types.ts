@@ -60,7 +60,10 @@ export interface BuildMiddlewareInput<
   getRunningQueryThunk: (
     endpointName: string,
     queryArgs: any,
-  ) => (dispatch: Dispatch) => QueryActionCreatorResult<any> | undefined
+  ) => (
+    dispatch: Dispatch,
+    getState: () => unknown,
+  ) => QueryActionCreatorResult<any> | undefined
   createRuntime: (dispatch: Dispatch, getState: () => unknown) => StoreRuntime
 }
 

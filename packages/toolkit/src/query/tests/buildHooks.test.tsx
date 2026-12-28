@@ -23,6 +23,7 @@ import type {
 import {
   QueryStatus,
   createApi,
+  fakeBaseQuery,
   fetchBaseQuery,
   skipToken,
 } from '@reduxjs/toolkit/query/react'
@@ -1535,6 +1536,76 @@ describe('hooks tests', () => {
       rerender({ enabled: true })
       await waitFor(() => expect(countFetches()).toBeGreaterThanOrEqual(3))
     })
+
+    describe('remounts', () => {
+      const requests: string[] = []
+      const remountApi = createApi({
+        baseQuery: async (arg: string) => {
+          requests.push(arg)
+          return { data: `data ${arg}` }
+        },
+        endpoints: (build) => ({
+          item: build.query<string, string>({ query: (arg) => arg }),
+          uncached: build.query<string, string>({
+            query: (arg) => arg,
+            keepUnusedDataFor: 0,
+          }),
+        }),
+      })
+      const remountStoreRef = setupApiStore(remountApi)
+
+      beforeEach(() => {
+        requests.length = 0
+      })
+
+      // https://github.com/TanStack/query/pull/9565
+      test('StrictMode with keepUnusedDataFor: 0 sends one request and keeps its data', async () => {
+        const { result } = renderHook(
+          () => remountApi.endpoints.uncached.useQuery('a'),
+          { wrapper: remountStoreRef.wrapper, reactStrictMode: true },
+        )
+        await waitFor(() => expect(result.current.data).toBe('data a'))
+        await act(() => waitMs(50))
+        expect(result.current.data).toBe('data a')
+        expect(requests).toEqual(['a'])
+      })
+
+      // https://github.com/TanStack/query/pull/12230
+      test('an arg changed while an Activity is hidden does not fetch the old arg on reveal', async () => {
+        // `Activity` does not exist in React 18
+        const Activity = (React as any).Activity
+        if (!Activity) return
+
+        function Item({ arg }: { arg: string }) {
+          const { data } = remountApi.endpoints.item.useQuery(arg, {
+            refetchOnMountOrArgChange: true,
+          })
+          return <div data-testid="data">{data}</div>
+        }
+        const App = (props: { arg: string; mode: 'visible' | 'hidden' }) => (
+          <Activity mode={props.mode}>
+            <Item arg={props.arg} />
+          </Activity>
+        )
+        const { rerender } = render(<App arg="a" mode="visible" />, {
+          wrapper: remountStoreRef.wrapper,
+        })
+        await waitFor(() =>
+          expect(screen.getByTestId('data').textContent).toBe('data a'),
+        )
+
+        rerender(<App arg="a" mode="hidden" />)
+        rerender(<App arg="b" mode="hidden" />)
+        await act(() => waitMs(10))
+        expect(requests).toEqual(['a'])
+
+        rerender(<App arg="b" mode="visible" />)
+        await waitFor(() =>
+          expect(screen.getByTestId('data').textContent).toBe('data b'),
+        )
+        expect(requests).toEqual(['a', 'b'])
+      })
+    })
   })
 
   describe('useLazyQuery', () => {
@@ -2270,6 +2341,43 @@ describe('hooks tests', () => {
 
       expect(lazySubscription.result.current[1]).toBe(7)
       expect(Object.keys(lazySubscription.result.current[2])).toEqual(['reset'])
+    })
+
+    test('useLazyQuery tracks a new arg that has the same number of keys as the previous one', async () => {
+      type FilterArg = { filterId?: string; address?: string }
+      const filterApi = createApi({
+        baseQuery: fakeBaseQuery(),
+        endpoints: (build) => ({
+          getItems: build.query<string, FilterArg>({
+            queryFn: async (arg) => {
+              await delay(5)
+              return { data: arg.filterId ? 'filtered' : 'all' }
+            },
+          }),
+        }),
+      })
+      const storeRef = setupApiStore(filterApi, undefined, {
+        withoutTestLifecycles: true,
+      })
+
+      const { result } = renderHook(
+        () => filterApi.endpoints.getItems.useLazyQuery(),
+        { wrapper: storeRef.wrapper },
+      )
+
+      await act(async () => {
+        await result.current[0]({ filterId: '1' })
+      })
+      expect(result.current[1].data).toBe('filtered')
+
+      act(() => {
+        result.current[0]({ address: undefined })
+      })
+      expect(result.current[1].isFetching).toBe(true)
+      expect(result.current[1].originalArgs).toEqual({ address: undefined })
+
+      await waitFor(() => expect(result.current[1].isFetching).toBe(false))
+      expect(result.current[1].data).toBe('all')
     })
   })
 
@@ -3388,6 +3496,61 @@ describe('hooks tests', () => {
       } finally {
         warnSpy.mockRestore()
       }
+    })
+
+    describe('cache entry cleanup', () => {
+      const removeApi = createApi({
+        baseQuery: fakeBaseQuery<string>(),
+        endpoints: (build) => ({
+          remove: build.mutation<number, number>({
+            queryFn: async (id) => ({ data: id }),
+          }),
+        }),
+      })
+      const removeStoreRef = setupApiStore(removeApi)
+      const entryCount = () =>
+        countObjectKeys(removeStoreRef.store.getState().api.mutations)
+
+      const renderAndCallThreeTimes = async () => {
+        const hook = renderHook(
+          () => removeApi.endpoints.remove.useMutation(),
+          {
+            wrapper: removeStoreRef.wrapper,
+          },
+        )
+        await act(async () => {
+          await Promise.all([1, 2, 3].map((id) => hook.result.current[0](id)))
+        })
+        return hook
+      }
+
+      test('several calls in one update leave no entries after unmount', async () => {
+        const { unmount } = await renderAndCallThreeTimes()
+        unmount()
+        expect(entryCount()).toBe(0)
+      })
+
+      test('several calls in one update show the last result, and reset() removes every entry', async () => {
+        const { result } = await renderAndCallThreeTimes()
+        expect(result.current[1].data).toBe(3)
+
+        act(() => result.current[1].reset())
+        expect(result.current[1].isUninitialized).toBe(true)
+        expect(entryCount()).toBe(0)
+      })
+
+      test('StrictMode keeps the result of a mutation', async () => {
+        const { result, unmount } = renderHook(
+          () => removeApi.endpoints.remove.useMutation(),
+          { wrapper: removeStoreRef.wrapper, reactStrictMode: true },
+        )
+        await act(async () => {
+          await result.current[0](1)
+        })
+        expect(result.current[1].data).toBe(1)
+        unmount()
+        expect(entryCount()).toBe(0)
+      })
     })
   })
 

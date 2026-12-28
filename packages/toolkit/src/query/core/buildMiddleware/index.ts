@@ -80,8 +80,9 @@ export function buildMiddleware<
     >(`${reducerPath}/invalidateTags`),
   }
 
+  const apiPrefix = `${reducerPath}/`
   const isThisApiSliceAction = (action: Action) =>
-    action.type.startsWith(`${reducerPath}/`)
+    action.type.startsWith(apiPrefix)
 
   const middleware: Middleware<
     {},
@@ -110,12 +111,11 @@ export function buildMiddleware<
     const windowEventsHandler = buildWindowEventHandler(builderArgs)
 
     return (next) => {
+      const mwApiWithNext = { ...mwApi, next }
       return (action) => {
         if (!isAction(action)) {
           return next(action)
         }
-
-        const mwApiWithNext = { ...mwApi, next }
 
         if (!initialized) {
           initialized = true
@@ -124,53 +124,57 @@ export function buildMiddleware<
 
         const stateBefore = mwApi.getState()
 
-        // Registered before the reducer, so anything that reacts to the
-        // pending entry already sees its running request
-        if (queryThunk.pending.match(action)) {
-          const { arg, requestId } = action.meta
-          startRequest(
-            runtime,
-            arg.queryCacheKey,
-            requestId,
-            isUpsertQuery(arg),
-            arg.startReason === 'nextPage'
-              ? 'forward'
-              : arg.startReason === 'previousPage'
-                ? 'backward'
-                : undefined,
-          )
-        } else if (
-          queryThunk.fulfilled.match(action) ||
-          queryThunk.rejected.match(action)
-        ) {
-          releaseRequest(runtime, action.meta.requestId)
-        }
-
-        // Cleared before the reducer, so a listener that subscribes to or
-        // requests the key again while the entry is removed keeps its record
-        const removed = api.internalActions.removeQueryResult.match(action)
-          ? removeRecord(runtime, action.payload.queryCacheKey, 'removed')
-          : undefined
-
-        const [actionShouldContinue, internalProbeResult] =
-          batchedActionsHandler(action, mwApiWithNext, stateBefore)
-
-        let res: any
-
-        if (actionShouldContinue) {
+        const isApiAction = isThisApiSliceAction(action)
+        let res: unknown
+        if (!isApiAction) {
           res = next(action)
         } else {
-          res = internalProbeResult
-        }
+          // Registered before the reducer, so anything that reacts to the
+          // pending entry already sees its running request
+          if (queryThunk.pending.match(action)) {
+            const { arg, requestId } = action.meta
+            startRequest(
+              runtime,
+              arg.queryCacheKey,
+              requestId,
+              isUpsertQuery(arg),
+              arg.startReason === 'nextPage'
+                ? 'forward'
+                : arg.startReason === 'previousPage'
+                  ? 'backward'
+                  : undefined,
+            )
+          } else if (
+            queryThunk.fulfilled.match(action) ||
+            queryThunk.rejected.match(action)
+          ) {
+            releaseRequest(runtime, action.meta.requestId)
+          }
 
-        // Runs after the reducer so abort listeners that start a new request
-        // for the same key see the cleared cache entry.
-        if (api.util.resetApiState.match(action)) {
-          runtime.reset()
-        }
-        if (removed) {
-          settleRemovedRequests(runtime, removed.requests, 'removed')
-          removed.cacheLifecycle?.cacheEntryRemoved('removed')
+          // Cleared before the reducer, so a listener that subscribes to or
+          // requests the key again while the entry is removed keeps its record
+          const removed = api.internalActions.removeQueryResult.match(action)
+            ? removeRecord(runtime, action.payload.queryCacheKey, 'removed')
+            : undefined
+
+          const [actionShouldContinue, internalProbeResult] =
+            batchedActionsHandler(action, mwApiWithNext, stateBefore)
+
+          if (actionShouldContinue) {
+            res = next(action)
+          } else {
+            res = internalProbeResult
+          }
+
+          // Runs after the reducer so abort listeners that start a new request
+          // for the same key see the cleared cache entry.
+          if (api.util.resetApiState.match(action)) {
+            runtime.reset()
+          }
+          if (removed) {
+            settleRemovedRequests(runtime, removed.requests, 'removed')
+            removed.cacheLifecycle?.cacheEntryRemoved('removed')
+          }
         }
 
         if (mwApi.getState()[reducerPath]) {
@@ -179,10 +183,7 @@ export function buildMiddleware<
           // This looks for actions that aren't specific to the API slice
           windowEventsHandler(action, mwApiWithNext, stateBefore)
 
-          if (
-            isThisApiSliceAction(action) ||
-            context.hasRehydrationInfo(action)
-          ) {
+          if (isApiAction || context.hasRehydrationInfo(action)) {
             // Only run these additional checks if the actions are part of the API slice,
             // or the action has hydration-related data
             for (const handler of handlers) {

@@ -1,4 +1,6 @@
+import { noop } from '@internal/listenerMiddleware/utils'
 import { server } from '@internal/query/tests/mocks/server'
+import { configureStore } from '@reduxjs/toolkit'
 import type { InfiniteQueryActionCreatorResult } from '@reduxjs/toolkit/query/react'
 import {
   QueryStatus,
@@ -1193,6 +1195,67 @@ describe('Infinite queries', () => {
     ])
   })
 
+  test('transformErrorResponse receives the same `{queryArg, pageParam}` arg as transformResponse', async () => {
+    server.use(
+      http.get<any, any, Pokemon[] | { message: string }>(
+        'https://example.com/failingItems',
+        ({ request }) => {
+          const page = new URL(request.url).searchParams.get('page')
+          return page === '0'
+            ? HttpResponse.json([{ id: '0', name: 'Pokemon 0' }])
+            : HttpResponse.json({ message: 'nope' }, { status: 500 })
+        },
+      ),
+    )
+
+    const errorApi = createApi({
+      baseQuery: fetchBaseQuery({ baseUrl: 'https://pokeapi.co/api/v2/' }),
+      endpoints: (build) => ({
+        getFailingPages: build.infiniteQuery<Pokemon[], string, number>({
+          infiniteQueryOptions: {
+            initialPageParam: 0,
+            getNextPageParam: (lastPage, allPages, lastPageParam) =>
+              lastPageParam + 1,
+          },
+          query({ pageParam }) {
+            return `https://example.com/failingItems?page=${pageParam}`
+          },
+          transformErrorResponse(baseQueryReturnValue, meta, arg) {
+            return {
+              status: baseQueryReturnValue.status,
+              queryArg: arg.queryArg,
+              pageParam: arg.pageParam,
+            }
+          },
+        }),
+      }),
+    })
+
+    const storeRef = setupApiStore(
+      errorApi,
+      { ...actionsReducer },
+      {
+        withoutTestLifecycles: true,
+      },
+    )
+
+    await storeRef.store.dispatch(
+      errorApi.endpoints.getFailingPages.initiate('fire'),
+    )
+
+    const nextPage = await storeRef.store.dispatch(
+      errorApi.endpoints.getFailingPages.initiate('fire', {
+        direction: 'forward',
+      }),
+    )
+
+    expect(nextPage.error).toEqual({
+      status: 500,
+      queryArg: 'fire',
+      pageParam: 1,
+    })
+  })
+
   describe('refetchCachedPages option', () => {
     test('refetches all pages by default (refetchCachedPages: true)', async () => {
       let hitCounter = 0
@@ -2001,9 +2064,10 @@ describe('infinite query page fetching and refetching', () => {
       maxPages?: number
       failOnHit?: number
       hasNext?: () => boolean
+      waitForPage?: () => Promise<void> | undefined
     } = {},
   ) => {
-    const { maxPages, failOnHit, hasNext = () => true } = options
+    const { maxPages, failOnHit, hasNext = () => true, waitForPage } = options
     const requestedParams: number[] = []
     let hit = 0
     const getNextPageParam = vi.fn(
@@ -2022,13 +2086,14 @@ describe('infinite query page fetching and refetching', () => {
             getPreviousPageParam: (_firstPage, _allPages, firstPageParam) =>
               firstPageParam > 0 ? firstPageParam - 1 : undefined,
           },
-          queryFn({ pageParam }) {
-            hit++
+          async queryFn({ pageParam }) {
+            const currentHit = ++hit
             requestedParams.push(pageParam)
-            if (hit === failOnHit) {
+            await waitForPage?.()
+            if (currentHit === failOnHit) {
               return { error: { status: 500, data: 'page failed' } }
             }
-            return { data: { page: pageParam, hit } }
+            return { data: { page: pageParam, hit: currentHit } }
           },
         }),
       }),
@@ -2098,6 +2163,58 @@ describe('infinite query page fetching and refetching', () => {
     first.unsubscribe()
   })
 
+  // https://github.com/TanStack/query/pull/10476
+  test('aborting a refetch stops it from requesting the remaining pages', async () => {
+    let pageGate: Promise<void> | undefined
+    const { api, store, requestedParams } = makeInfiniteApi({
+      waitForPage: () => pageGate,
+    })
+    const { initiate } = api.endpoints.pages
+
+    await store.dispatch(initiate('x'))
+    await store.dispatch(initiate('x', { direction: 'forward' }))
+    await store.dispatch(initiate('x', { direction: 'forward' }))
+    expect(requestedParams).toEqual([0, 1, 2])
+
+    requestedParams.length = 0
+    let releasePage = () => {}
+    pageGate = new Promise((resolve) => {
+      releasePage = resolve
+    })
+    const refetch = store.dispatch(initiate('x', { forceRefetch: true }))
+    await delay(1)
+    expect(requestedParams).toEqual([0])
+
+    refetch.abort()
+    expect((await refetch).isError).toBe(true)
+
+    releasePage()
+    await delay(5)
+    expect(requestedParams).toEqual([0])
+  })
+
+  // https://github.com/TanStack/query/pull/10074
+  test('a restored pending entry with cached pages does not duplicate them', async () => {
+    const { api, store: donor } = makeInfiniteApi()
+    const { initiate } = api.endpoints.pages
+
+    await donor.dispatch(initiate('x'))
+    await donor.dispatch(initiate('x', { direction: 'forward' }))
+    const refetch = donor.dispatch(initiate('x', { forceRefetch: true }))
+    const saved = donor.getState().api
+    expect(saved.queries['pages("x")']?.status).toBe('pending')
+    await refetch
+
+    const store = configureStore({
+      reducer: { api: api.reducer },
+      middleware: (gdm) => gdm().concat(api.middleware),
+      preloadedState: { api: { ...saved, subscriptions: {} } },
+    })
+    const result = await store.dispatch(initiate('x'))
+    expect(result.data?.pageParams).toEqual([0, 1])
+    expect(result.data?.pages.map(({ page }) => page)).toEqual([0, 1])
+  })
+
   test('a page failure during a refetch rejects the refetch and keeps the previously cached pages', async () => {
     const { api, store, requestedParams, getEntry } = makeInfiniteApi({
       failOnHit: 6,
@@ -2154,6 +2271,34 @@ describe('infinite query page fetching and refetching', () => {
     first.unsubscribe()
   })
 
+  test.each(['refetch', 'forward fetch'])(
+    'a %s after a failed first page starts from the initialPageParam the query was started with',
+    async (request) => {
+      const { api, store, requestedParams, getPageParams } = makeInfiniteApi({
+        failOnHit: 1,
+      })
+
+      const first = store.dispatch(
+        api.endpoints.pages.initiate('x', { initialPageParam: 5 }),
+      )
+      await first
+      expect(requestedParams).toEqual([5])
+
+      if (request === 'refetch') {
+        await first.refetch()
+      } else {
+        await store.dispatch(
+          api.endpoints.pages.initiate('x', { direction: 'forward' }),
+        )
+      }
+
+      expect(requestedParams).toEqual([5, 5])
+      expect(getPageParams()).toEqual([5])
+
+      first.unsubscribe()
+    },
+  )
+
   test('hasNextPage is computed when selecting, and memoized while the cache entry is unchanged', async () => {
     const { api, store, getNextPageParam } = makeInfiniteApi()
 
@@ -2204,5 +2349,67 @@ describe('infinite query page fetching and refetching', () => {
     expect(getPageParams()).toEqual([1, 2, 3, 4, 5])
 
     promise.unsubscribe()
+  })
+
+  test('upsertQueryData replaces an existing entry that has several cached pages', async () => {
+    const { api, store, requestedParams, getPageParams, getPages } =
+      makeInfiniteApi()
+
+    const first = store.dispatch(api.endpoints.pages.initiate('x'))
+    await first
+    await store.dispatch(
+      api.endpoints.pages.initiate('x', { direction: 'forward' }),
+    )
+    await store.dispatch(
+      api.endpoints.pages.initiate('x', { direction: 'forward' }),
+    )
+    expect(getPageParams()).toEqual([0, 1, 2])
+
+    requestedParams.length = 0
+    await store.dispatch(
+      api.util.upsertQueryData('pages', 'x', {
+        pages: [{ page: 10, hit: 0 }],
+        pageParams: [10],
+      }),
+    )
+
+    expect(requestedParams).toEqual([])
+    expect(getPages()).toEqual([{ page: 10, hit: 0 }])
+    expect(getPageParams()).toEqual([10])
+
+    first.unsubscribe()
+  })
+
+  test('an error thrown by getNextPageParam on a page fetch is logged and rejects unwrap()', async () => {
+    const { api, store, requestedParams, getNextPageParam } = makeInfiniteApi()
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(noop)
+
+    const first = store.dispatch(api.endpoints.pages.initiate('x'))
+    await first
+    getNextPageParam.mockImplementationOnce(() => {
+      throw new Error('getNextPageParam failed')
+    })
+
+    const promise = store.dispatch(
+      api.endpoints.pages.initiate('x', { direction: 'forward' }),
+    )
+    const result = await promise
+
+    expect(requestedParams).toEqual([0])
+    expect(result).toMatchObject({
+      isError: true,
+      error: { name: 'Error', message: 'getNextPageParam failed' },
+    })
+    await expect(promise.unwrap()).rejects.toMatchObject({
+      message: 'getNextPageParam failed',
+    })
+    expect(consoleErrorSpy).toHaveBeenCalledTimes(1)
+    expect(consoleErrorSpy.mock.calls[0]).toMatchObject([
+      `An error was thrown while checking whether to start a request for the endpoint "pages".`,
+      { message: 'getNextPageParam failed' },
+    ])
+
+    consoleErrorSpy.mockRestore()
+    first.unsubscribe()
   })
 })

@@ -5,6 +5,7 @@ import {
   createSlice,
   isAnyOf,
   isFulfilled,
+  isRejected,
   isRejectedWithValue,
   createNextState,
   prepareAutoBatched,
@@ -38,6 +39,7 @@ import type {
   QueryArgFromAnyQueryDefinition,
   DataFromAnyQueryDefinition,
   InfiniteQueryThunk,
+  InfiniteQueryThunkArg,
   MutationThunk,
   Patch,
   QueryThunk,
@@ -302,8 +304,12 @@ export function buildSlice({
       const endpointDefinition = definitions[meta.arg.endpointName]
 
       if (isInfiniteQueryDefinition(endpointDefinition) && 'direction' in arg) {
-        ;(substate as InfiniteQuerySubState<any>).direction =
-          arg.direction as InfiniteQueryDirection
+        const infiniteSubstate = substate as InfiniteQuerySubState<any>
+        infiniteSubstate.direction = arg.direction as InfiniteQueryDirection
+        const { initialPageParam } = arg as InfiniteQueryThunkArg<any>
+        if (initialPageParam !== undefined) {
+          infiniteSubstate.initialPageParam = initialPageParam
+        }
       }
     })
   }
@@ -384,6 +390,10 @@ export function buildSlice({
           : payload
     }
   }
+
+  // Entries that were in flight when the state was saved are not rehydrated
+  const shouldRehydrateQuery = (entry: QueryState<any>[string]) =>
+    entry?.status === STATUS_FULFILLED || entry?.status === STATUS_REJECTED
 
   const querySlice = createSlice({
     name: `${reducerPath}/queries`,
@@ -590,11 +600,7 @@ export function buildSlice({
         .addMatcher(hasRehydrationInfo, (draft, action) => {
           const { queries } = extractRehydrationInfo(action)!
           for (const [key, entry] of Object.entries(queries)) {
-            if (
-              // do not rehydrate entries that were currently in flight.
-              entry?.status === STATUS_FULFILLED ||
-              entry?.status === STATUS_REJECTED
-            ) {
+            if (shouldRehydrateQuery(entry)) {
               draft[key] = entry
             }
           }
@@ -704,13 +710,17 @@ export function buildSlice({
             writtenKeys.add(queryCacheKey)
             removeCacheKeyFromTags(draft, queryCacheKey)
 
+            // The key is now in none of its old buckets, so a bucket can only
+            // already hold it if `providedTags` lists the same tag twice.
+            // Tracking the buckets written here avoids scanning shared buckets,
+            // which grow with the number of cache entries.
+            const writtenBuckets = new Set<QueryCacheKey[]>()
             for (const { type, id } of providedTags) {
               const subscribedQueries = ((draft.tags[type] ??= {})[
                 id ?? '__internal_without_id'
               ] ??= [])
-              const alreadySubscribed =
-                subscribedQueries.includes(queryCacheKey)
-              if (!alreadySubscribed) {
+              if (!writtenBuckets.has(subscribedQueries)) {
+                writtenBuckets.add(subscribedQueries)
                 subscribedQueries.push(queryCacheKey)
               }
             }
@@ -737,32 +747,29 @@ export function buildSlice({
           },
         )
         .addMatcher(hasRehydrationInfo, (draft, action) => {
-          const { provided } = extractRehydrationInfo(action)!
-          for (const [type, incomingTags] of Object.entries(
-            provided.tags ?? {},
-          )) {
-            for (const [id, cacheKeys] of Object.entries(incomingTags)) {
-              const subscribedQueries = ((draft.tags[type] ??= {})[
-                id ?? '__internal_without_id'
-              ] ??= [])
-              for (const queryCacheKey of cacheKeys) {
-                const alreadySubscribed =
-                  subscribedQueries.includes(queryCacheKey)
-                if (!alreadySubscribed) {
-                  subscribedQueries.push(queryCacheKey)
-                }
-                draft.keys[queryCacheKey] = provided.keys[queryCacheKey]
-              }
-            }
-          }
+          const { provided, queries } = extractRehydrationInfo(action)!
+          invalidationSlice.caseReducers.updateProvidedBy(
+            draft,
+            invalidationSlice.actions.updateProvidedBy(
+              Object.entries(provided.keys ?? {})
+                // A skipped entry keeps its local data, so it keeps its local tags
+                .filter(([queryCacheKey]) =>
+                  shouldRehydrateQuery(queries[queryCacheKey]),
+                )
+                .map(([queryCacheKey, providedTags]) => ({
+                  queryCacheKey: queryCacheKey as QueryCacheKey,
+                  providedTags,
+                })),
+            ),
+          )
         })
         .addMatcher(
-          isAnyOf(isFulfilled(queryThunk), isRejectedWithValue(queryThunk)),
+          isAnyOf(
+            isFulfilled(queryThunk),
+            isRejectedWithValue(queryThunk),
+            isUpsertRejection,
+          ),
           (draft, action) => {
-            // A failed upsert does not change the entry's data, so it keeps its tags
-            if (isRejectedWithValue(action) && isUpsertQuery(action.meta.arg)) {
-              return
-            }
             writeProvidedTagsForQueries(draft, [action])
           },
         )
@@ -823,6 +830,18 @@ export function buildSlice({
     invalidationSlice.caseReducers.updateProvidedBy(
       draft,
       invalidationSlice.actions.updateProvidedBy(providedByEntries),
+    )
+  }
+
+  // Includes an upsert whose promise rejected with `undefined`, which carries
+  // no rejection value but still writes an error entry
+  function isUpsertRejection(
+    action: UnknownAction,
+  ): action is ReturnType<QueryThunk['rejected']> {
+    return (
+      isRejected(queryThunk)(action) &&
+      !action.meta.condition &&
+      isUpsertQuery(action.meta.arg)
     )
   }
 
@@ -930,6 +949,7 @@ export function buildSlice({
   const isQueryResult = isAnyOf(
     isFulfilled(queryThunk),
     isRejectedWithValue(queryThunk),
+    isUpsertRejection,
   )
 
   const reducer: typeof combinedReducer = (state, action) => {
@@ -942,15 +962,17 @@ export function buildSlice({
     )
     // An ignored request's result was not written, so the tags provided by
     // the current data stay in place, whether it fulfilled or rejected.
-    if (
-      state?.provided &&
-      isQueryResult(action) &&
-      isIgnoredRequest(
-        state.queries?.[action.meta.arg.queryCacheKey],
-        action.meta.seq,
-      )
-    ) {
-      return { ...nextState, provided: state.provided }
+    // A failed upsert over an existing entry leaves that entry unchanged, so
+    // it keeps its tags too.
+    if (state?.provided && isQueryResult(action)) {
+      const entry = state.queries?.[action.meta.arg.queryCacheKey]
+      if (
+        isIgnoredRequest(entry, action.meta.seq) ||
+        (isUpsertRejection(action) &&
+          entry?.requestId !== action.meta.requestId)
+      ) {
+        return { ...nextState, provided: state.provided }
+      }
     }
     return nextState
   }

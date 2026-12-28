@@ -44,9 +44,9 @@ concurrency:
 permissions: {}
 
 env:
-  DIFFLOUPE_VERSION: '0.5.0'
-  # The v0.5.0 tag commit. The post job runs the posting script from it.
-  DIFFLOUPE_COMMIT: c9fbc6763e620f7a52a3cd42ad81a3860df2dc6c
+  DIFFLOUPE_VERSION: '0.6.0'
+  # The v0.6.0 tag commit. The post job runs the posting script from it.
+  DIFFLOUPE_COMMIT: 20a992fb995538f3faaba3c4300e2f5fec95a889
   MAX_DIFF_LINES: '30000'
   MAX_DIFF_FILES: '200'
   TILTH_VERSION: '0.9.0'
@@ -97,6 +97,7 @@ jobs:
       skip-reason: ${{ steps.result.outputs.skip-reason }}
       artifact: ${{ steps.result.outputs.artifact }}
       artifact_url: ${{ steps.upload.outputs.artifact-url }}
+      viewer_url: ${{ steps.upload-viewer.outputs.artifact-url }}
     steps:
       - name: Resolve PR
         id: pr
@@ -241,9 +242,12 @@ jobs:
         run: |
           set -euo pipefail
           [ -f "$OUT/result.json" ] || exit 0
-          echo "reviewed=$(jq -r '.reviewed' "$OUT/result.json")" >> "$GITHUB_OUTPUT"
-          echo "skip-reason=$(jq -r '.skipReason // empty' "$OUT/result.json")" >> "$GITHUB_OUTPUT"
-          echo "artifact=$(jq -r '.artifactName // empty' "$OUT/result.json")" >> "$GITHUB_OUTPUT"
+          {
+            echo "reviewed=$(jq -r '.reviewed' "$OUT/result.json")"
+            echo "skip-reason=$(jq -r '.skipReason // empty' "$OUT/result.json")"
+            echo "artifact=$(jq -r '.artifactName // empty' "$OUT/result.json")"
+            echo "viewer=$(jq -r '.viewerFile // empty' "$OUT/result.json")"
+          } >> "$GITHUB_OUTPUT"
           jq -r '"**\(.status)** — \(.findings.posted) finding(s), $\(.costUsd * 100 | round / 100), round \(.round)"' \
             "$OUT/result.json" >> "$GITHUB_STEP_SUMMARY"
           if [ -f "$OUT/findings.md" ]; then
@@ -257,6 +261,17 @@ jobs:
         with:
           name: ${{ steps.result.outputs.artifact }}
           path: ${{ runner.temp }}/diffloupe-out/
+          retention-days: 90
+
+      # The review viewer as a single file, unzipped, so its artifact URL opens
+      # the page in the browser. The summary comment links it.
+      - name: Upload viewer
+        id: upload-viewer
+        if: always() && steps.result.outputs.viewer != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/diffloupe-out/${{ steps.result.outputs.viewer }}
+          archive: false
           retention-days: 90
 
   post:
@@ -292,5 +307,6 @@ jobs:
           PR: ${{ needs.review.outputs.pr }}
           HEAD: ${{ needs.review.outputs.head }}
           ARTIFACT_URL: ${{ needs.review.outputs.artifact_url }}
+          VIEWER_URL: ${{ needs.review.outputs.viewer_url }}
           DRY_RUN: '0'
         run: bun diffloupe/src/review/post.ts review/payloads.json

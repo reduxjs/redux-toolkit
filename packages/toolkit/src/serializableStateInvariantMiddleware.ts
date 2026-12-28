@@ -130,7 +130,8 @@ function findNonSerializableValueRecursive(
 
   ancestors.delete(value)
 
-  if (cache && isNestedFrozen(value)) cache.add(value)
+  if (cache && isNestedFrozenRecursive(value, new Set(), cache))
+    cache.add(value)
 
   return false
 }
@@ -139,7 +140,11 @@ export function isNestedFrozen(value: object) {
   return isNestedFrozenRecursive(value, new Set())
 }
 
-function isNestedFrozenRecursive(value: object, visited: Set<object>) {
+function isNestedFrozenRecursive(
+  value: object,
+  visited: Set<object>,
+  cache?: WeakSet<object>,
+) {
   if (!Object.isFrozen(value)) return false
 
   if (visited.has(value)) return true
@@ -148,7 +153,8 @@ function isNestedFrozenRecursive(value: object, visited: Set<object>) {
   for (const nestedValue of Object.values(value)) {
     if (typeof nestedValue !== 'object' || nestedValue === null) continue
 
-    if (!isNestedFrozenRecursive(nestedValue, visited)) return false
+    if (cache?.has(nestedValue)) continue
+    if (!isNestedFrozenRecursive(nestedValue, visited, cache)) return false
   }
 
   return true

@@ -206,6 +206,13 @@ export interface ApiModules<
   }
 }
 
+type RunningQueryResult<Definition> =
+  Definition extends QueryDefinition<any, any, any, any>
+    ? QueryActionCreatorResult<Definition>
+    : Definition extends InfiniteQueryDefinition<any, any, any, any, any>
+      ? InfiniteQueryActionCreatorResult<Definition>
+      : never
+
 /**
  * A collection of utility thunks for various situations.
  */
@@ -228,11 +235,7 @@ export type ApiUtil<
     endpointName: EndpointName,
     arg: QueryArgFromAnyQueryDefinition<Definitions, EndpointName>,
   ): ThunkWithReturnValue<
-    | QueryActionCreatorResult<Definitions[EndpointName] & { type: 'query' }>
-    | InfiniteQueryActionCreatorResult<
-        Definitions[EndpointName] & { type: 'infinitequery' }
-      >
-    | undefined
+    RunningQueryResult<Definitions[EndpointName]> | undefined
   >
 
   /**
@@ -250,7 +253,10 @@ export type ApiUtil<
     fixedCacheKeyOrRequestId: string,
   ): ThunkWithReturnValue<
     | MutationActionCreatorResult<
-        Definitions[EndpointName] & { type: 'mutation' }
+        Extract<
+          Definitions[EndpointName],
+          MutationDefinition<any, any, any, any>
+        >
       >
     | undefined
   >
@@ -320,7 +326,7 @@ export type ApiUtil<
   /**
    * A Redux thunk action creator that, when dispatched, creates and applies a set of JSON diff/patch objects to the current state. This immediately updates the Redux state with those changes.
    *
-   * The thunk action creator accepts three arguments: the name of the endpoint we are updating (such as `'getPost'`), the appropriate query arg values to construct the desired cache key, and an `updateRecipe` callback function. The callback receives an Immer-wrapped `draft` of the current state, and may modify the draft to match the expected results after the mutation completes successfully.
+   * The first three arguments are the endpoint name, the query argument used to build the cache key and an `updateRecipe` callback. The callback receives an Immer-wrapped `draft` of the current state, and may modify the draft to match the expected results after the mutation completes successfully.
    *
    * The thunk executes _synchronously_, and returns an object containing `{patches: Patch[], inversePatches: Patch[], undo: () => void}`. The `patches` and `inversePatches` are generated using Immer's [`produceWithPatches` method](https://immerjs.github.io/immer/patches).
    *
@@ -354,16 +360,18 @@ export type ApiUtil<
   /**
    * A Redux thunk action creator that, when dispatched, acts as an artificial API request to upsert a value into the cache.
    *
-   * The thunk action creator accepts three arguments: the name of the endpoint we are updating (such as `'getPost'`), the appropriate query arg values to construct the desired cache key, and the data to upsert.
+   * The first three arguments are the endpoint name, the query argument used to build the cache key and the data to upsert.
    *
    * If no cache entry for that cache key exists, a cache entry will be created and the data added. If a cache entry already exists, this will _overwrite_ the existing cache entry data.
    *
    * The thunk executes _asynchronously_, and returns a promise that resolves when the store has been updated.
    *
+   * The data may also be a promise. A resolved value is written as the entry's data. If the upsert creates the cache entry, the entry stays pending until the promise settles, and a rejection is written as the entry's `error`, as is, without `transformErrorResponse`. An existing entry keeps its status and data while the promise is pending, and stays unchanged if it rejects.
+   *
    * If dispatched while an actual request is in progress, both the upsert and request will be handled as soon as they resolve, resulting in a "last result wins" update behavior.
    * Pass `{ ignoreEarlierFetches: true }` as the fourth argument to protect a
    * successful upsert from requests started before this call. Protection is
-   * applied only when the upsert writes its data; failed upserts do not block
+   * applied only when the upsert writes its data. Failed upserts do not block
    * earlier requests. Requests started after the call are not affected.
    *
    * @example

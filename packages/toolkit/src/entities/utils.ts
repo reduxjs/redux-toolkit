@@ -48,28 +48,39 @@ export function getCurrent<T>(value: T | Draft<T>): T {
   return (isDraft(value) ? current(value as Draft<T>) : value) as T
 }
 
+// Building a `Set` of every ID is only worth it for more than one lookup.
+export function createIdLookup<T, Id extends EntityId>(
+  state: DraftableEntityState<T, Id>,
+  lookupCount: number,
+): (id: Id) => boolean {
+  const ids = getCurrent(state.ids as Id[])
+  if (lookupCount === 1) {
+    return (id) => ids.includes(id)
+  }
+  const idSet = new Set(ids)
+  return (id) => idSet.has(id)
+}
+
 export function splitAddedUpdatedEntities<T, Id extends EntityId>(
   newEntities: readonly T[] | Record<Id, T>,
   selectId: IdSelector<T, Id>,
   state: DraftableEntityState<T, Id>,
-): [T[], Update<T, Id>[], Id[]] {
+): [T[], Update<T, Id>[]] {
   newEntities = ensureEntitiesArray(newEntities)
 
-  const existingIdsArray = getCurrent(state.ids as Id[])
-  const existingIds = new Set<Id>(existingIdsArray)
-
   const added: T[] = []
-  const addedIds = new Set<Id>([])
+  // `1` and `'1'` share a key in `entities`, so compare IDs as strings
+  const addedKeys = new Set<string>()
   const updated: Update<T, Id>[] = []
 
   for (const entity of newEntities) {
     const id = selectIdValue(entity, selectId)
-    if (existingIds.has(id) || addedIds.has(id)) {
+    if (id in state.entities || addedKeys.has(String(id))) {
       updated.push({ id, changes: entity })
     } else {
-      addedIds.add(id)
+      addedKeys.add(String(id))
       added.push(entity)
     }
   }
-  return [added, updated, existingIdsArray]
+  return [added, updated]
 }

@@ -263,9 +263,10 @@ export function normalizeRecord(runtime: StoreRuntime, key: string) {
 }
 
 /**
- * Registers a request on `pending`. A forced `upsertQueryData` request only
- * registers when the key has no running request, because it does not replace
- * the running request's entry.
+ * Registers a request on `pending`. A forced `upsertQueryData` request that
+ * starts while the key has a running request does not replace it on the
+ * record, because it does not replace that request's entry. It is still
+ * tracked, so removing the entry settles and aborts it.
  */
 export function startRequest(
   runtime: StoreRuntime,
@@ -275,7 +276,7 @@ export function startRequest(
   direction?: InfiniteQueryDirection,
 ) {
   const record = ensureRecord(runtime, key)
-  if (isUpsert && record.request) return
+  const joinsRunningRequest = isUpsert && !!record.request
   let settle!: (outcome: RequestOutcome) => void
   const outcome = new Promise<RequestOutcome>((resolve) => {
     settle = resolve
@@ -289,26 +290,22 @@ export function startRequest(
     direction,
     outcome,
     settle,
-    promise: record.request?.promise,
+    promise: joinsRunningRequest ? undefined : record.request?.promise,
   }
   runtime.requests.set(requestId, request)
-  record.request = request
+  if (!joinsRunningRequest) record.request = request
 }
 
-/**
- * Returns the request `initiate` started, if it is still running. Without a
- * `promise` (`upsertQueryData`), the running query thunks do not list it.
- */
+/** Returns the request `initiate` started, if it is still running. */
 export function attachRequestPromise(
   runtime: StoreRuntime,
   requestId: string,
-  promise: RunningQuery | undefined,
-  abort: () => void,
+  promise: RunningQuery,
 ): RunningRequest | undefined {
   const request = runtime.requests.get(requestId)
   if (!request) return undefined
   request.promise = promise
-  request.abort = promise ? () => promise.abort() : abort
+  request.abort = () => promise.abort()
   // Removed while its `pending` was still being handled
   if (request.removed) request.abort()
   return request
@@ -320,20 +317,33 @@ function settleOutcome(request: RunningRequest, outcome: RequestOutcome) {
 }
 
 /**
+ * The record's running request. An `upsertQueryData` that updates an existing
+ * entry does not own the entry's request state, so it only counts while the
+ * entry it created is pending.
+ */
+export function getKeyRequest(
+  runtime: StoreRuntime,
+  key: string,
+  entry: { status: string } | undefined,
+): RunningRequest | undefined {
+  const request = runtime.queries.get(key)?.request
+  return request?.isUpsert && entry?.status !== 'pending' ? undefined : request
+}
+
+/**
  * The request a new `initiate` for this key joins. Between a request's
  * `fulfilled` or `rejected` and the reducer, only the still pending entry
- * points at it. An `upsertQueryData` that updates an existing entry leaves it
- * as it was, so it is only joined while the entry it created is pending.
+ * points at it.
  */
 export function findRunningRequest(
   runtime: StoreRuntime,
   key: string,
   entry: { status: string; requestId?: string } | undefined,
 ): RunningRequest | undefined {
-  const isPending = entry?.status === 'pending'
-  const request = runtime.queries.get(key)?.request
-  if (request) return request.isUpsert && !isPending ? undefined : request
-  if (!isPending || !entry.requestId) return undefined
+  if (runtime.queries.get(key)?.request) {
+    return getKeyRequest(runtime, key, entry)
+  }
+  if (entry?.status !== 'pending' || !entry.requestId) return undefined
   const settling = runtime.requests.get(entry.requestId)
   return settling?.key === key && !settling.removed ? settling : undefined
 }

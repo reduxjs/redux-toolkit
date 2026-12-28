@@ -1,3 +1,4 @@
+import { configureStore } from '@reduxjs/toolkit'
 import type { UpsertEntriesOptions } from '@reduxjs/toolkit/query'
 import { createApi, fakeBaseQuery, QueryStatus } from '@reduxjs/toolkit/query'
 import { setupApiStore } from '../../tests/utils/helpers'
@@ -199,6 +200,54 @@ describe('upsertQueryEntries options', () => {
       await second.promise
       expect(selectPost().data).toEqual({ id: 1, title: 'later' })
       expect(providedTitles()).toEqual(['later'])
+    })
+  })
+
+  describe('ignoreEarlierFetches and later requests', () => {
+    test('an earlier upsertQueryData call is still discarded after a newer request', async () => {
+      await fetchInitialData()
+      let resolveUpsert!: (post: Post) => void
+      const earlierUpsert = storeRef.store.dispatch(
+        api.util.upsertQueryData(
+          'getPost',
+          1,
+          new Promise<Post>((resolve) => {
+            resolveUpsert = resolve
+          }),
+        ),
+      )
+      upsert({ ignoreEarlierFetches: true })
+
+      const { promise, request } = startFetch()
+      request.resolve(fetched)
+      await promise
+      resolveUpsert({ id: 1, title: 'earlier' })
+      await earlierUpsert
+      expect(selectPost().data).toEqual(fetched)
+    })
+
+    test('a store preloaded with the state of a longer running store writes its own results', async () => {
+      await fetchInitialData()
+      await fetchInitialData()
+      await fetchInitialData()
+      upsert({ ignoreEarlierFetches: true })
+
+      const store = configureStore({
+        reducer: { api: api.reducer },
+        middleware: (gDM) => gDM().concat(api.middleware),
+        preloadedState: { api: storeRef.store.getState().api },
+      })
+      const promise = store.dispatch(
+        api.endpoints.getPost.initiate(1, {
+          subscribe: false,
+          forceRefetch: true,
+        }),
+      )
+      requests[requests.length - 1].resolve(fetched)
+      await promise
+      expect(api.endpoints.getPost.select(1)(store.getState()).data).toEqual(
+        fetched,
+      )
     })
   })
 

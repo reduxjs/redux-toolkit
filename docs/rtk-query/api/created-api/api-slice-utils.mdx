@@ -58,7 +58,7 @@ interface PatchCollection {
 
 #### Description
 
-The thunk action creator accepts three arguments: the name of the endpoint we are updating (such as `'getPost'`), any relevant query arguments, and a callback function. The callback receives an Immer-wrapped `draft` of the current state, and may modify the draft to match the expected results after the mutation completes successfully.
+The first three arguments are the endpoint name, the query argument used to build the cache key and an `updateRecipe` callback. The callback receives an Immer-wrapped `draft` of the current state, and may modify the draft to match the expected results after the mutation completes successfully.
 
 The thunk returns an object containing `patches`, `inversePatches`, and an `undo` function. The `patches` and `inversePatches` are generated using Immer's [`produceWithPatches` method](https://immerjs.github.io/immer/patches). The `Patch` type is exported from `@reduxjs/toolkit/query`, and matches Immer's `Patch` type.
 
@@ -70,7 +70,7 @@ A skipped undo does not remove the failed mutation's changes from later optimist
 
 Note that the first two arguments (`endpointName` and `arg`) are used to determine which existing cache entry to update. If no existing cache entry is found, the `updateRecipe` callback will not run.
 
-Ordering protection applies only when the recipe produces patches. A missing entry, an entry without data, or a recipe that produces no patches does not enable it. Calling `undo()` reverts the data as usual; it does not re-enable earlier requests. Refetch or invalidate tags if you need fresh server data after a failed mutation.
+Ordering protection applies only when the recipe produces patches. A missing entry, an entry without data, or a recipe that produces no patches does not enable it. Calling `undo()` reverts the data without re-enabling earlier requests. Refetch or invalidate tags if you need fresh server data after a failed mutation.
 
 #### Example 1
 
@@ -136,7 +136,7 @@ A Redux thunk action creator that, when dispatched, acts as an artificial API re
 const upsertQueryData = <T>(
   endpointName: string,
   arg: any,
-  newEntryData: T,
+  newEntryData: T | PromiseLike<T>,
   options?: { ignoreEarlierFetches?: boolean },
 ) => ThunkAction<Promise<CacheEntry<T>>, PartialState, any, UnknownAction>
 ```
@@ -145,12 +145,12 @@ const upsertQueryData = <T>(
 
 - `endpointName`: a string matching an existing endpoint name
 - `arg`: an argument matching that used for a previous query call, used to determine which cached dataset needs to be updated
-- `newEntryValue`: the value to be written into the corresponding cache entry's `data` field
+- `newEntryData`: the value to write to the cache entry or a promise that resolves to that value
 - `options` (optional): `ignoreEarlierFetches` defaults to `false`. When `true`, a successful upsert protects its data and provided tags from requests started before this call.
 
 #### Description
 
-The thunk action creator accepts three arguments: the name of the endpoint we are updating (such as `'getPost'`), the appropriate query arg values to construct the desired cache key, and the data to upsert.
+The first three arguments are the endpoint name, the query argument used to build the cache key and the data to upsert.
 
 If no cache entry for that cache key exists, a cache entry will be created and the data added. If a cache entry already exists, this will _overwrite_ the existing cache entry data.
 

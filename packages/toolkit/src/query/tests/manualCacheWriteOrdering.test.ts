@@ -382,14 +382,45 @@ test.each<Write>(['update', 'upsert'])(
 )
 
 describe('asynchronous upsert ordering', () => {
+  test('protects a resolved promise value and its tags from an earlier fetch', async () => {
+    const old = fetchPost()
+    await storeRef.store.dispatch(
+      api.util.upsertQueryData('getPost', 1, Promise.resolve(manual), {
+        ignoreEarlierFetches: true,
+      }),
+    )
+
+    old.resolve({ data: fetched })
+    await old.promise
+    expect(select().data).toEqual(manual)
+    expect(tags()).toEqual([{ type: 'Post', id: 'manual' }])
+  })
+
+  test('a rejected promise leaves an earlier fetch free to update the cache', async () => {
+    const old = fetchPost()
+    await storeRef.store.dispatch(
+      api.util.upsertQueryData('getPost', 1, Promise.reject('failed'), {
+        ignoreEarlierFetches: true,
+      }),
+    )
+    expect(select().status).toBe('pending')
+
+    old.resolve({ data: fetched })
+    await old.promise
+    expect(select().data).toEqual(fetched)
+    expect(tags()).toEqual([{ type: 'Post', id: 'fetched' }])
+  })
+
   test('allows a fetch started after the upsert but before it finishes', async () => {
     await seed()
+    const value = Promise.withResolvers<Post>()
     const upsert = storeRef.store.dispatch(
-      api.util.upsertQueryData('getPost', 1, manual, {
+      api.util.upsertQueryData('getPost', 1, value.promise, {
         ignoreEarlierFetches: true,
       }),
     )
     const later = fetchPost()
+    value.resolve(manual)
     await upsert
     expect(select().data).toEqual(manual)
 

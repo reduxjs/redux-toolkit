@@ -29,18 +29,8 @@ export function createStateOperator<T, Id extends EntityId, R>(
     state: S,
     arg: R | PayloadAction<R>,
   ): S {
-    function isPayloadActionArgument(
-      arg: R | PayloadAction<R>,
-    ): arg is PayloadAction<R> {
-      return isFSA(arg)
-    }
-
     const runMutator = (draft: DraftableEntityState<T, Id>) => {
-      if (isPayloadActionArgument(arg)) {
-        mutator(arg.payload, draft)
-      } else {
-        mutator(arg, draft)
-      }
+      mutator(isFSA(arg) ? (arg.payload as R) : (arg as R), draft)
     }
 
     if (isDraftTyped<DraftableEntityState<T, Id>>(state)) {

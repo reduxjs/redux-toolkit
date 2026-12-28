@@ -16,28 +16,14 @@ const cli = async (args: string[]) => {
 
 const tmpDir = path.resolve(__dirname, 'tmp');
 
-export const removeTempDir = async () => {
-  await rimraf(tmpDir);
-};
-
-export const isDir = async (filePath: string) => {
-  try {
-    const stat = await fs.lstat(filePath);
-    return stat.isDirectory();
-  } catch {
-    return false;
-  }
-};
-
 describe('CLI options testing', () => {
   beforeAll(async () => {
-    if (!(await isDir(tmpDir))) {
-      await fs.mkdir(tmpDir, { recursive: true });
-    }
+    await fs.mkdir(tmpDir, { recursive: true });
   });
 
+  // `generateEndpoints.test.ts` writes to the same folder in parallel, so only delete this file's output.
   afterEach(async () => {
-    await rimraf(`${tmpDir}/*.ts`, { glob: true });
+    await rimraf(path.join(tmpDir, 'example.ts'));
   });
 
   test('generation with `config.example.js`', { timeout: 25_000 }, async () => {

@@ -105,3 +105,41 @@ test('unequal objects containing NaN still share unchanged branches', () => {
   expect(newCopy.c).toBe(2)
   expect(newCopy.a).toBe(objA.a)
 })
+
+test('objects with the same key count but different keys are not treated as equal', () => {
+  const objA: Record<string, unknown> = { a: '1' }
+  const objB: Record<string, unknown> = { b: undefined }
+
+  const newCopy = copyWithStructuralSharing(objA, objB)
+  expect(newCopy).not.toBe(objA)
+  expect(newCopy).toStrictEqual(objB)
+
+  const nestedA = { x: { a: undefined }, y: 1 }
+  const nestedB = { x: { b: undefined }, y: 1 }
+
+  const nestedCopy = copyWithStructuralSharing(nestedA, nestedB)
+  expect(nestedCopy).not.toBe(nestedA)
+  expect(nestedCopy.x).not.toBe(nestedA.x)
+  expect(nestedCopy).toStrictEqual(nestedB)
+})
+
+// https://github.com/TanStack/query/pull/11512
+test('shares unchanged objects that have their own `constructor` field', () => {
+  const objA = { team: { constructor: 'Ferrari', points: 1 }, round: 1 }
+  const objB = { team: { constructor: 'Ferrari', points: 1 }, round: 2 }
+
+  const newCopy = copyWithStructuralSharing(objA, objB)
+  expect(newCopy).toEqual(objB)
+  expect(newCopy.team).toBe(objA.team)
+})
+
+// https://github.com/TanStack/query/pull/10032
+test('handles data nested 1000 levels deep', () => {
+  const nest = () => {
+    let value: Record<string, unknown> = { leaf: true }
+    for (let i = 0; i < 1000; i++) value = { value }
+    return value
+  }
+  const objA = nest()
+  expect(copyWithStructuralSharing(objA, nest())).toBe(objA)
+})

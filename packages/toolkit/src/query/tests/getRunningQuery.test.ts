@@ -216,6 +216,25 @@ describe('initiate retainFor', () => {
     expect(ctx.hasEntry(1)).toBe(true)
   })
 
+  test('retainFor Infinity stops a running removal timer and outlasts later subscribers', async () => {
+    const ctx = setup({ keepUnusedDataFor: 1 })
+    await fetchUnsubscribed(ctx)
+    await ctx.store.dispatch(
+      ctx.api.endpoints.thing.initiate(1, {
+        subscribe: false,
+        retainFor: Infinity,
+      }),
+    )
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(ctx.hasEntry(1)).toBe(true)
+
+    const sub = ctx.store.dispatch(ctx.api.endpoints.thing.initiate(1))
+    await sub
+    sub.unsubscribe()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(ctx.hasEntry(1)).toBe(true)
+  })
+
   test('a shorter retainFor does not shorten a longer one', async () => {
     const ctx = setup({ keepUnusedDataFor: 1 })
     await fetchUnsubscribed(ctx, 10)

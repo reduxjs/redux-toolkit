@@ -203,7 +203,7 @@ _(optional)_
 
 A callback that receives a `Headers` object and determines the `body` field of the `FetchArgs` argument should be stringified via `JSON.stringify()`.
 
-The default implementation inspects the `content-type` header, and will match values like `"application/json"` and `"application/vnd.api+json"`.
+The default implementation inspects the `content-type` header, and will match values like `"application/json"` and `"application/vnd.api+json"`, as well as the configured `jsonContentType`.
 
 ### `jsonContentType`
 

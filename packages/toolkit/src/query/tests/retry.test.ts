@@ -1117,6 +1117,33 @@ describe('retry backoff and error shape', () => {
     promise.unsubscribe()
   })
 
+  // https://github.com/TanStack/query/pull/11328
+  test('retries a baseQuery that returns a falsy error', async () => {
+    const baseBaseQuery = vi
+      .fn<BaseQueryFn<string, string, string>>()
+      .mockResolvedValueOnce({ error: '' })
+      .mockResolvedValue({ data: 'ok' })
+    const api = createApi({
+      baseQuery: retry(baseBaseQuery, {
+        maxRetries: 2,
+        backoff: async () => {},
+      }),
+      endpoints: (build) => ({
+        getThing: build.query<string, string>({ query: (arg) => arg }),
+      }),
+    })
+    const { store } = setupApiStore(api, undefined, {
+      withoutTestLifecycles: true,
+    })
+
+    const result = await store.dispatch(
+      api.endpoints.getThing.initiate('a', { subscribe: false }),
+    )
+
+    expect(baseBaseQuery).toHaveBeenCalledTimes(2)
+    expect(result.data).toBe('ok')
+  })
+
   test('retry turns a thrown baseQuery error into a returned error, so the failed query provides its tags', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const throwingBaseQuery: BaseQueryFn = async () => {
