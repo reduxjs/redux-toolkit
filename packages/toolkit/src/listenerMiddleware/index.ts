@@ -43,6 +43,7 @@ import type {
 } from './types'
 import {
   addAbortSignalListener,
+  MAX_TIMER_DELAY,
   assertFunction,
   catchRejection,
   noop,
@@ -243,7 +244,11 @@ const createTakePattern = <S>(
     if (timeout != null) {
       promises.push(
         new Promise<null>((resolve) => {
-          timeoutId = setTimeout(resolve, timeout, null)
+          timeoutId = setTimeout(
+            resolve,
+            Math.min(timeout, MAX_TIMER_DELAY),
+            null,
+          )
         }),
       )
     }

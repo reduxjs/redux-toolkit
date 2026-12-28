@@ -1,6 +1,11 @@
 import { TaskAbortError } from './exceptions'
 import type { TaskResult } from './types'
-import { addAbortSignalListener, catchRejection, noop } from './utils'
+import {
+  MAX_TIMER_DELAY,
+  addAbortSignalListener,
+  catchRejection,
+  noop,
+} from './utils'
 
 /**
  * Synchronously raises {@link TaskAbortError} if the task tied to the input `signal` has been cancelled.
@@ -101,7 +106,7 @@ export const createDelay = (signal: AbortSignal) => {
     return catchRejection(
       pause(
         new Promise<void>((resolve) => {
-          timeoutId = setTimeout(resolve, timeoutMs)
+          timeoutId = setTimeout(resolve, Math.min(timeoutMs, MAX_TIMER_DELAY))
         }),
       ).finally(() => clearTimeout(timeoutId)),
     )
