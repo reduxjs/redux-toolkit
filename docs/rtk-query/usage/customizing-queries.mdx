@@ -523,7 +523,9 @@ const baseQueryWithReauth: BaseQueryFn<
 
 #### Preventing multiple unauthorized errors
 
-Using [`async-mutex`](https://github.com/DirtyHairy/async-mutex) to prevent multiple calls to '/refreshToken' when multiple calls fail with [`401 Unauthorized`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401) errors.
+RTK Query shares in-flight requests for the same [query cache key](./queries.mdx#query-cache-keys). But if two queries with different cache keys both receive a [`401 Unauthorized`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401) response, the wrapper above calls `baseQuery('/refreshToken', ...)` twice. These direct calls bypass the query cache. Neither `fetchBaseQuery` nor `retry` deduplicates them.
+
+This example uses [`async-mutex`](https://github.com/DirtyHairy/async-mutex) so that only one request refreshes the token at a time. Other requests that receive a `401` while the mutex is locked wait for it to be released, then retry their original requests.
 
 ```ts title="Preventing multiple calls to '/refreshToken'"
 // file: authSlice.ts noEmit
