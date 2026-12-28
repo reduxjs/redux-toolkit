@@ -227,10 +227,12 @@ describe.each<Write>(['update', 'upsert'])('%sQueryData ordering', (method) => {
   test('ignores an earlier asynchronous upsert as well as an earlier fetch', async () => {
     await seed()
     const old = fetchPost()
+    const value = Promise.withResolvers<Post>()
     const upsert = storeRef.store.dispatch(
-      api.util.upsertQueryData('getPost', 1, fetched),
+      api.util.upsertQueryData('getPost', 1, value.promise),
     )
     await write(method, { ignoreEarlierFetches: true })
+    value.resolve(fetched)
     await upsert
     old.resolve({ data: fetched })
     await old.promise
