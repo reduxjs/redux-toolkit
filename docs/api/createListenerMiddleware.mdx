@@ -41,9 +41,7 @@ listenerMiddleware.startListening({
     console.log('State: ', listenerApi.getState())
 
     // Dispatch some action:
-    listenerApi.dispatch({ type: "SOME_TYPE", payload: "SOME_PAYLOAD" }) // You can use action creators of course
-
-    }
+    listenerApi.dispatch({ type: 'SOME_TYPE', payload: 'SOME_PAYLOAD' }) // You can use action creators of course
   },
 })
 
@@ -110,7 +108,7 @@ listenerMiddleware.startListening({
 
 // Add another listener:
 listenerMiddleware.startListening({
-  actionCreator: todoDelete,
+  actionCreator: todoDeleted,
   ...
 });
 
@@ -869,7 +867,7 @@ test('debounce / takeLatest', async () => {
       // do work here
     },
   })
-}
+})
 
 test('takeLeading', async () => {
   // Starts listener on first action, ignores others until task completes
