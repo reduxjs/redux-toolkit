@@ -263,6 +263,25 @@ export function createEntityCore<T, Id extends EntityId>(
   }
 }
 
+export function getRenamedIds<T, Id extends EntityId>(
+  state: DraftableEntityState<T, Id>,
+  renamed: Record<Id, Id>,
+  selectId: IdSelector<T, Id>,
+) {
+  // The first occurrence determines the position. If both 1 and '1' target
+  // the same key, the final entity determines which ID to keep.
+  const ids = new Map<string, Id>()
+  const entities = state.entities as Record<Id, T>
+  for (const id of getCurrent(state.ids as Id[])) {
+    const nextId = renamed[id] ?? id
+    if (nextId in entities) {
+      const key = String(nextId)
+      ids.set(key, ids.has(key) ? selectId(entities[nextId]) : nextId)
+    }
+  }
+  return ids.values()
+}
+
 export function removeIdsFromState<T, Id extends EntityId>(
   state: DraftableEntityState<T, Id>,
   removed: readonly Id[],
