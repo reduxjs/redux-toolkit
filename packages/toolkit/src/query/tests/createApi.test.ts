@@ -1234,6 +1234,48 @@ describe('custom serializeQueryArgs per endpoint', () => {
     expect(selectEntry().data).toBe('/posts')
   })
 
+  test.each(['upsertQueryData', 'upsertQueryEntries'] as const)(
+    'refetches a shared cache entry without its old arg after %s with an undefined arg',
+    async (method) => {
+      const searchApi = createApi({
+        baseQuery: (url: string) => ({ data: url }),
+        tagTypes: ['Post'],
+        endpoints: (build) => ({
+          searchPosts: build.query<string, string | void>({
+            query: (search) => (search ? `/posts?q=${search}` : '/posts'),
+            serializeQueryArgs: ({ endpointName }) => endpointName,
+            providesTags: ['Post'],
+          }),
+        }),
+      })
+      const { store } = setupApiStore(searchApi, undefined, {
+        withoutTestLifecycles: true,
+      })
+      const { initiate, select } = searchApi.endpoints.searchPosts
+      const selectEntry = () => select()(store.getState())
+
+      await store.dispatch(initiate('redux'))
+
+      if (method === 'upsertQueryData') {
+        await store.dispatch(
+          searchApi.util.upsertQueryData('searchPosts', undefined, 'upserted'),
+        )
+      } else {
+        store.dispatch(
+          searchApi.util.upsertQueryEntries([
+            { endpointName: 'searchPosts', arg: undefined, value: 'upserted' },
+          ]),
+        )
+      }
+      expect(selectEntry().data).toBe('upserted')
+      expect(selectEntry()).not.toHaveProperty('originalArgs')
+
+      store.dispatch(searchApi.util.invalidateTags(['Post']))
+      await Promise.all(store.dispatch(searchApi.util.getRunningQueriesThunk()))
+      expect(selectEntry().data).toBe('/posts')
+    },
+  )
+
   test('merge receives a meta object as an argument', async () => {
     const allItems = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'i']
     const PAGE_SIZE = 3

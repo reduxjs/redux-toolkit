@@ -332,6 +332,10 @@ export function buildSlice({
       substate.status = STATUS_FULFILLED
       if (!isIgnoredRequest(substate, meta.seq)) {
         writeCacheData(substate, meta, payload)
+        if (meta.arg.originalArgs === undefined) {
+          // An upsert into an existing entry kept the earlier arg until now
+          delete substate.originalArgs
+        }
       }
       delete substate.error
       substate.fulfilledTimeStamp = meta.fulfilledTimeStamp
