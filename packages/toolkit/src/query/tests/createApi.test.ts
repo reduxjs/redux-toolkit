@@ -1209,6 +1209,16 @@ describe('custom serializeQueryArgs per endpoint', () => {
     await store.dispatch(initiate('redux'))
     expect(selectEntry().originalArgs).toBe('redux')
 
+    // A rejected upsert leaves the entry as it was
+    await store.dispatch(
+      searchApi.util.upsertQueryData(
+        'searchPosts',
+        undefined,
+        Promise.reject(new Error('failed')),
+      ),
+    )
+    expect(selectEntry().originalArgs).toBe('redux')
+
     await store.dispatch(initiate())
     expect(selectEntry().data).toBe('/posts')
     // An own `undefined` value would break SSR serialization
