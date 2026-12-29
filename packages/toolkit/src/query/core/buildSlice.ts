@@ -298,6 +298,10 @@ export function buildSlice({
       }
       if (arg.originalArgs !== undefined) {
         substate.originalArgs = arg.originalArgs
+      } else {
+        // An entry shared by several args can still hold an earlier one.
+        // `undefined` values can't be serialized for SSR, so drop the key.
+        delete substate.originalArgs
       }
       substate.startedTimeStamp = meta.startedTimeStamp
 

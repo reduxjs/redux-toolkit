@@ -1185,6 +1185,45 @@ describe('custom serializeQueryArgs per endpoint', () => {
     expect(updatedEntry.data).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
   })
 
+  test('refetches a shared cache entry with its latest arg when that arg is undefined', async () => {
+    const baseQuery = vi.fn((url: string) => ({ data: url }))
+    const searchApi = createApi({
+      baseQuery,
+      tagTypes: ['Post'],
+      endpoints: (build) => ({
+        searchPosts: build.query<string, string | void>({
+          query: (search) => (search ? `/posts?q=${search}` : '/posts'),
+          serializeQueryArgs: ({ endpointName }) => endpointName,
+          forceRefetch: ({ currentArg, previousArg }) =>
+            currentArg !== previousArg,
+          providesTags: ['Post'],
+        }),
+      }),
+    })
+    const { store } = setupApiStore(searchApi, undefined, {
+      withoutTestLifecycles: true,
+    })
+    const { initiate, select } = searchApi.endpoints.searchPosts
+    const selectEntry = () => select()(store.getState())
+
+    await store.dispatch(initiate('redux'))
+    expect(selectEntry().originalArgs).toBe('redux')
+
+    await store.dispatch(initiate())
+    expect(selectEntry().data).toBe('/posts')
+    // An own `undefined` value would break SSR serialization
+    expect(selectEntry()).not.toHaveProperty('originalArgs')
+
+    // `forceRefetch` sees that the arg did not change
+    await store.dispatch(initiate())
+    expect(baseQuery).toHaveBeenCalledTimes(2)
+
+    store.dispatch(searchApi.util.invalidateTags(['Post']))
+    await Promise.all(store.dispatch(searchApi.util.getRunningQueriesThunk()))
+    expect(baseQuery).toHaveBeenCalledTimes(3)
+    expect(selectEntry().data).toBe('/posts')
+  })
+
   test('merge receives a meta object as an argument', async () => {
     const allItems = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'i']
     const PAGE_SIZE = 3
