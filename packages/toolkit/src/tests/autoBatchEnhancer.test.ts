@@ -260,6 +260,22 @@ describe.each(cases)(
       expect(subscriptionNotifications).toBe(1)
     })
 
+    test('Does not notify again if a listener throws for a non-batched action', () => {
+      const throwingListener = vi.fn(() => {
+        throw new Error('listener error')
+      })
+      store.subscribe(throwingListener)
+      store.dispatch(incrementBatched())
+      expect(() => store.dispatch(decrementUnbatched())).toThrow(
+        'listener error',
+      )
+
+      vitest.runAllTimers()
+
+      expect(throwingListener).toHaveBeenCalledTimes(1)
+      expect(subscriptionNotifications).toBe(1)
+    })
+
     test('Does not notify if a non-batched action throws with nothing pending', () => {
       store.dispatch(incrementBatched())
       store.dispatch(decrementUnbatched())

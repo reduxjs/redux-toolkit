@@ -73,6 +73,7 @@ export const autoBatchEnhancer =
     let notifying = true
     let shouldNotifyAtEndOfTick = false
     let notificationQueued = false
+    let listenerCalls = 0
 
     const listeners = new Map<() => void, () => void>()
     let listenerSnapshot: Array<() => void> | undefined
@@ -113,7 +114,12 @@ export const autoBatchEnhancer =
         // the `notifying` flag is currently active when it's called.
         // This lets the base store work as normal, while the actual UI
         // update becomes controlled by this enhancer.
-        const wrappedListener: typeof listener = () => notifying && listener()
+        const wrappedListener: typeof listener = () => {
+          if (notifying) {
+            listenerCalls++
+            listener()
+          }
+        }
         const unsubscribe = store.subscribe(wrappedListener)
         listeners.set(wrappedListener, listener)
         listenerSnapshot = undefined
@@ -127,6 +133,7 @@ export const autoBatchEnhancer =
       // for the `shouldAutoBatch` flag and determine if batching is active
       dispatch(action: any) {
         const hadPendingNotification = shouldNotifyAtEndOfTick
+        const previousListenerCalls = listenerCalls
         try {
           // If the action does _not_ have the `shouldAutoBatch` flag,
           // we resume/continue normal notify-after-each-dispatch behavior
@@ -151,9 +158,11 @@ export const autoBatchEnhancer =
           // bail out, causing the base store notification behavior to be no-ops.
           return store.dispatch(action)
         } catch (error) {
-          // This action may not have notified the listeners, so they still
+          // If the reducer threw, the listeners were not called, so they still
           // need the notification for the batched actions that came before it.
-          shouldNotifyAtEndOfTick ||= hadPendingNotification
+          if (listenerCalls === previousListenerCalls) {
+            shouldNotifyAtEndOfTick ||= hadPendingNotification
+          }
           throw error
         } finally {
           // Assume we're back to normal behavior after each action
