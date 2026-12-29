@@ -332,8 +332,10 @@ export function buildSlice({
       substate.status = STATUS_FULFILLED
       if (!isIgnoredRequest(substate, meta.seq)) {
         writeCacheData(substate, meta, payload)
-        if (meta.arg.originalArgs === undefined) {
-          // An upsert into an existing entry kept the earlier arg until now
+        // An upsert can overlap a fetch, so keep the arg of the written data
+        if (meta.arg.originalArgs !== undefined) {
+          substate.originalArgs = meta.arg.originalArgs
+        } else {
           delete substate.originalArgs
         }
       }

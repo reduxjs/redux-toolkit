@@ -1237,8 +1237,13 @@ describe('custom serializeQueryArgs per endpoint', () => {
   test.each(['upsertQueryData', 'upsertQueryEntries'] as const)(
     'refetches a shared cache entry without its old arg after %s with an undefined arg',
     async (method) => {
+      let delay: Promise<void> | undefined
+      let finishFetch = () => {}
       const searchApi = createApi({
-        baseQuery: (url: string) => ({ data: url }),
+        baseQuery: async (url: string) => {
+          await delay
+          return { data: url }
+        },
         tagTypes: ['Post'],
         endpoints: (build) => ({
           searchPosts: build.query<string, string | void>({
@@ -1256,23 +1261,47 @@ describe('custom serializeQueryArgs per endpoint', () => {
 
       await store.dispatch(initiate('redux'))
 
-      if (method === 'upsertQueryData') {
-        await store.dispatch(
-          searchApi.util.upsertQueryData('searchPosts', undefined, 'upserted'),
-        )
-      } else {
-        store.dispatch(
-          searchApi.util.upsertQueryEntries([
-            { endpointName: 'searchPosts', arg: undefined, value: 'upserted' },
-          ]),
-        )
+      const upsert = async () => {
+        if (method === 'upsertQueryData') {
+          await store.dispatch(
+            searchApi.util.upsertQueryData(
+              'searchPosts',
+              undefined,
+              'upserted',
+            ),
+          )
+        } else {
+          store.dispatch(
+            searchApi.util.upsertQueryEntries([
+              {
+                endpointName: 'searchPosts',
+                arg: undefined,
+                value: 'upserted',
+              },
+            ]),
+          )
+        }
       }
+
+      await upsert()
       expect(selectEntry().data).toBe('upserted')
       expect(selectEntry()).not.toHaveProperty('originalArgs')
 
       store.dispatch(searchApi.util.invalidateTags(['Post']))
       await Promise.all(store.dispatch(searchApi.util.getRunningQueriesThunk()))
       expect(selectEntry().data).toBe('/posts')
+
+      // A fetch that finishes after the upsert brings its own arg back
+      delay = new Promise((resolve) => {
+        finishFetch = resolve
+      })
+      const fetching = store.dispatch(initiate('redux', { forceRefetch: true }))
+      await upsert()
+      expect(selectEntry().data).toBe('upserted')
+      finishFetch()
+      await fetching
+      expect(selectEntry().data).toBe('/posts?q=redux')
+      expect(selectEntry().originalArgs).toBe('redux')
     },
   )
 
