@@ -126,6 +126,7 @@ export const autoBatchEnhancer =
       // Override the base `store.dispatch` method so that we can check actions
       // for the `shouldAutoBatch` flag and determine if batching is active
       dispatch(action: any) {
+        const hadPendingNotification = shouldNotifyAtEndOfTick
         try {
           // If the action does _not_ have the `shouldAutoBatch` flag,
           // we resume/continue normal notify-after-each-dispatch behavior
@@ -149,6 +150,11 @@ export const autoBatchEnhancer =
           // If we're "batching" behavior, then the wrapped callbacks will
           // bail out, causing the base store notification behavior to be no-ops.
           return store.dispatch(action)
+        } catch (error) {
+          // This action may not have notified the listeners, so they still
+          // need the notification for the batched actions that came before it.
+          shouldNotifyAtEndOfTick ||= hadPendingNotification
+          throw error
         } finally {
           // Assume we're back to normal behavior after each action
           notifying = true
