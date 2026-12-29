@@ -161,10 +161,10 @@ A Redux thunk action creator that, when dispatched, applies a JSON diff/patch ar
 ```ts no-transpile
 const patchQueryData = (
   endpointName: string,
-  arg: any
+  arg: any,
   patches: Patch[],
-  updateProvided?: boolean
-) => ThunkAction<void, PartialState, any, UnknownAction>;
+  updateProvided?: boolean,
+) => ThunkAction<void, PartialState, any, UnknownAction>
 ```
 
 #### Parameters

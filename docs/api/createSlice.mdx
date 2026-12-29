@@ -459,12 +459,12 @@ const counterSlice = createSlice({
     name: string,
     reducer: ReducerFunction,
     actions: Record<string, ActionCreator>,
-    caseReducers: Record<string, CaseReducer>.
+    caseReducers: Record<string, CaseReducer>,
     getInitialState: () => State,
     reducerPath: string,
-    selectSlice: Selector;
+    selectSlice: Selector,
     selectors: Record<string, Selector>,
-    getSelectors: (selectState: (rootState: RootState) => State) => Record<string, Selector>
+    getSelectors: (selectState: (rootState: RootState) => State) => Record<string, Selector>,
     injectInto: (injectable: Injectable, config?: InjectConfig & { reducerPath?: string }) => InjectedSlice
 }
 ```
