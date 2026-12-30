@@ -273,6 +273,8 @@ Since all pages are stored in a single cache entry, there can only be one reques
 
 That means that if you call `fetchNextPage()` again while an existing request is in progress, the second call won't actually execute a request. Be sure to either await the previous `fetchNextPage()` promise result first or check the `isFetching` flag if you have concerns about a potential request already in progress.
 
+Cache updates made while a page is loading, such as `updateQueryData` or `updateCachedData` calls, are kept, and the new page is added to the updated pages. The exception is an update that removes the page next to the new one: the result is then based on the pages that were cached when the request started, and that update is lost. Pages are matched by their page param, so if you replace that page with different contents during the fetch, abort the fetch first.
+
 The promise returned from `fetchNextPage()` does have [a `promise.abort()` method attached](../../api/createAsyncThunk.mdx#canceling-while-running) that will force the earlier request to reject and not save the results. Note that this will mark the cache entry as errored, but the data will still exist. Since `promise.abort()` is synchronous, you would also need to await the previous promise to ensure the rejection is handled, and then trigger the new page fetch.
 
 ### Refetching
