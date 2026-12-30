@@ -2585,10 +2585,8 @@ describe('infinite query page fetching and refetching', () => {
     ])(
       'the fetch keeps its original pages if the cached pages %s',
       async (_, pageParams: number[]) => {
-        const { api, store, finishFetch, getPageParams } = await startPageFetch(
-          [0, 1],
-          'forward',
-        )
+        const { api, store, finishFetch, getPages, getPageParams } =
+          await startPageFetch([0, 1], 'forward')
 
         store.dispatch(
           api.util.upsertQueryEntries([
@@ -2605,6 +2603,11 @@ describe('infinite query page fetching and refetching', () => {
         await finishFetch()
 
         // Adding page 2 after page 0 would leave a gap
+        expect(getPages()).toEqual([
+          { page: 0, hit: 0 },
+          { page: 1, hit: 0 },
+          { page: 2, hit: 1 },
+        ])
         expect(getPageParams()).toEqual([0, 1, 2])
       },
     )
