@@ -104,9 +104,8 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
 
       let sortedEntities: T[] = []
       for (const id of ids) {
-        const entity = currentEntities[id]
-        if (entity) {
-          sortedEntities.push(entity)
+        if (id in currentEntities) {
+          sortedEntities.push(currentEntities[id])
         }
       }
 

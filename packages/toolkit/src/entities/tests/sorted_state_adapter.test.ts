@@ -47,6 +47,17 @@ describe('Sorted State Adapter', () => {
     state = { ids: [], entities: {} }
   })
 
+  it('keeps zero in the sorted index when adding a batch of readings', () => {
+    const readings = createEntityAdapter<number, number>({
+      selectId: (value) => value,
+      sortComparer: (a, b) => a - b,
+    })
+    const initial = readings.setAll(readings.getInitialState(), [0, 2])
+    const result = readings.addMany(initial, [-1, 1])
+
+    expect(readings.getSelectors().selectAll(result)).toEqual([-1, 0, 1, 2])
+  })
+
   it('keeps existing and incoming ties in order when adding a batch', () => {
     const existing = { ...TheHobbit, id: 'original' }
     const initial = adapter.addOne(state, existing)
