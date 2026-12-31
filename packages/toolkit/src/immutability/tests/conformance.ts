@@ -1,5 +1,5 @@
-import type { ImmutabilityAdapter, Patch } from '../adapter'
-import { immerAdapterWithPatches } from '../immerAdapter'
+import type { ImmutabilityAdapter, Patch } from '@reduxjs/toolkit'
+import { immerAdapterWithPatches } from '@reduxjs/toolkit'
 
 interface Assertion {
   toBe(expected: unknown): void

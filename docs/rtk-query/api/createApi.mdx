@@ -78,6 +78,7 @@ export const { useGetPokemonByNameQuery } = pokemonApi
   refetchOnMountOrArgChange?: boolean | number; // value is in seconds
   refetchOnFocus?: boolean | number; // number value is in seconds
   refetchOnReconnect?: boolean | number; // number value is in seconds
+  immutability?: ImmutabilityAdapter;
 ```
 
 ### `baseQuery`
@@ -561,6 +562,12 @@ You can set this globally in `createApi`, but you can also override the default 
 :::note
 You can set this globally in `createApi`, but you can also override the default value and have more granular control by passing `skipSchemaValidation` to each individual endpoint definition.
 :::
+
+### `immutability`
+
+[summary](docblock://query/createApi.ts?token=CreateApiOptions.immutability)
+
+[examples](docblock://query/createApi.ts?token=CreateApiOptions.immutability)
 
 ## Endpoint Definition Parameters
 

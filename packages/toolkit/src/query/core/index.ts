@@ -1,7 +1,10 @@
 import { buildCreateApi } from '../createApi'
 import { coreModule } from './module'
+import { immerAdapterWithPatches } from './rtkImports'
 
-export const createApi = /* @__PURE__ */ buildCreateApi(coreModule())
+export const createApi = /* @__PURE__ */ buildCreateApi(
+  /* @__PURE__ */ coreModule({ immutability: immerAdapterWithPatches }),
+)
 
 export { QueryStatus } from './apiState'
 export type {

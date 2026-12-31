@@ -4,11 +4,11 @@
 
 export {
   createAction,
-  createSlice,
+  buildCreateSlice,
+  immerAdapterWithPatches,
   createSelector,
   createAsyncThunk,
   combineReducers,
-  createNextState,
   isAnyOf,
   isAllOf,
   isAction,
