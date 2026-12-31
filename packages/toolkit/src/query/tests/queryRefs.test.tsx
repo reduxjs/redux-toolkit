@@ -30,7 +30,10 @@ interface PostError {
   message: string
 }
 
-const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+const tick = (ms = 0) =>
+  vi.isFakeTimers()
+    ? vi.advanceTimersByTimeAsync(ms)
+    : new Promise((r) => setTimeout(r, ms))
 
 function setup({
   keepUnusedDataFor = 60,
@@ -186,6 +189,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   consoleErrorSpy.mockRestore()
 })
 
@@ -414,7 +418,55 @@ describe('useStartQuery + useReadQuery', () => {
     expect(t.calls).toEqual([1])
   })
 
+  test('an endpoint with forceRefetch refetches from the start hook, but not from resetQueryError or a mounting reader', async () => {
+    const t = setup()
+    t.api.enhanceEndpoints({
+      endpoints: { getPost: { forceRefetch: () => true } },
+    })
+    const queryRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    await t.settle(1, 'data')
+    await t.render(
+      <Suspense fallback={<div>fallback</div>}>
+        <t.PostReader queryRef={queryRef} />
+      </Suspense>,
+    )
+    expect(t.calls).toEqual([1])
+    await act(async () => {
+      t.store.dispatch(t.api.util.resetQueryError('getPost', 1))
+    })
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    expect(t.calls).toEqual([1])
+    cleanup()
+
+    const { Parent } = makeParent(t)
+    await t.render(<Parent id={1} />)
+    expect(t.calls).toEqual([1, 1])
+  })
+
+  test('the start hook retries a failure that useSuspenseQuery threw', async () => {
+    const t = setup()
+    function SuspensePost() {
+      return <>{t.api.endpoints.getPost.useSuspenseQuery(1).data.title}</>
+    }
+    await t.render(
+      <ErrorBoundary>
+        <Suspense fallback={<div>fallback</div>}>
+          <SuspensePost />
+        </Suspense>
+      </ErrorBoundary>,
+    )
+    await t.settle(1, 'error')
+    expect(screen.getByTestId('boundary')).toBeTruthy()
+    cleanup()
+    const { Parent } = makeParent(t)
+    await t.render(<Parent id={1} />)
+    expect(t.calls).toEqual([1, 1])
+    await t.settle(1, 'data')
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+  })
+
   test('the entry stays while the parent is mounted, even without a reader', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     function ParentOnly() {
       t.api.endpoints.getPost.useStartQuery(1, { retainFor: 0.1 })
@@ -432,6 +484,7 @@ describe('useStartQuery + useReadQuery', () => {
   })
 
   test('an abandoned render: the entry is kept for retainFor after settling, then removed', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     function Suspends(): ReactNode {
       throw new Promise(() => {})
@@ -513,6 +566,7 @@ describe('startQuery', () => {
   })
 
   test('a ref that is never read is removed retainFor seconds after it settles', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     t.store.dispatch(t.api.endpoints.getPost.startQuery(1, { retainFor: 0.1 }))
     await t.settle(1, 'data')
@@ -533,6 +587,7 @@ describe('startQuery', () => {
   })
 
   test('a ref read after its entry was removed starts a new request', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     const queryRef = t.store.dispatch(
       t.api.endpoints.getPost.startQuery(1, { retainFor: 0.1 }),

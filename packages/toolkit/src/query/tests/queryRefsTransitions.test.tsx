@@ -73,7 +73,7 @@ const settle = async () => {
   for (let i = 0; i < MAX_REQUESTS + 2; i++) await act(() => tick(10))
 }
 
-function setup() {
+function setup(options: { refetchOnMountOrArgChange?: boolean } = {}) {
   const calls: string[] = []
   const failing = new Set<string>()
   const respond = async (arg: string) => {
@@ -103,7 +103,10 @@ function setup() {
   })
 
   function ItemReader({ arg }: { arg: string }) {
-    const [queryRef, { refetch }] = api.endpoints.getItem.useStartQuery(arg)
+    const [queryRef, { refetch }] = api.endpoints.getItem.useStartQuery(
+      arg,
+      options,
+    )
     return (
       <>
         <button onClick={() => refetch()}>refetch</button>
@@ -122,8 +125,10 @@ function setup() {
   }
 
   function FeedReader({ arg }: { arg: string }) {
-    const [queryRef, { refetch }] =
-      api.endpoints.getFeed.useStartInfiniteQuery(arg)
+    const [queryRef, { refetch }] = api.endpoints.getFeed.useStartInfiniteQuery(
+      arg,
+      options,
+    )
     return (
       <>
         <button onClick={() => refetch()}>refetch</button>
@@ -215,10 +220,6 @@ describe.each([
       ['startTransition', TransitionApp],
       ['useDeferredValue', DeferredApp],
     ] as const)('arg changed through %s', (_, App) => {
-      // The second request for `b` comes from the hook's subscription, which
-      // refetches a failed entry once when the new arg commits.
-      const callsAfterFailure = ['a', 'b', 'b']
-
       test.each([
         ['default', false],
         ['StrictMode', true],
@@ -230,7 +231,7 @@ describe.each([
         expect(content()).toBe('data a')
         await click('b')
         expect(error()).toBe('failed b')
-        expect(t.calls).toEqual(callsAfterFailure)
+        expect(t.calls).toEqual(['a', 'b'])
       })
 
       test('resetQueryError retries', async () => {
@@ -240,7 +241,7 @@ describe.each([
         await click('b')
         t.failing.clear()
         await click('reset')
-        expect(t.calls).toEqual([...callsAfterFailure, 'b'])
+        expect(t.calls).toEqual(['a', 'b', 'b'])
         expect(content()).toBe('data b')
       })
 
@@ -251,10 +252,30 @@ describe.each([
         await click('b')
         t.failing.clear()
         await click('refetch')
-        expect(t.calls).toEqual([...callsAfterFailure, 'b'])
+        expect(t.calls).toEqual(['a', 'b', 'b'])
         await click('reset')
         expect(content()).toBe('data b')
       })
+
+      test.each([
+        ['succeeds', false],
+        ['fails', true],
+      ])(
+        'refetchOnMountOrArgChange does not repeat a request that %s before the commit',
+        async (_, fails) => {
+          const t = setup({ refetchOnMountOrArgChange: true })
+          if (fails) t.failing.add('b')
+          await t.renderAsync(<App Reader={t[readerKey]} />)
+          await click('b')
+          expect(fails ? error() : content()).toBe(
+            fails ? 'failed b' : 'data b',
+          )
+          expect(t.calls).toEqual(['a', 'b'])
+          // A cached entry still refetches
+          await click('a')
+          expect(t.calls).toEqual(['a', 'b', 'a'])
+        },
+      )
     })
 
     test.each([

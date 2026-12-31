@@ -43,6 +43,7 @@ import type { DependencyList } from 'react'
 import type { InfiniteQueryDirection } from '../core/apiState'
 import type { StartInfiniteQueryActionCreator } from '../core/buildInitiate'
 import type { InfiniteData } from '../core/index'
+import { reuseRequestSymbol } from '../core/queryRef'
 import { isInfiniteQueryDefinition } from '../endpointDefinitions'
 import type { UninitializedValue } from './constants'
 import { UNINITIALIZED_VALUE } from './constants'
@@ -1848,6 +1849,10 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
     ).refetchCachedPages
     const stableRefetchCachedPages = useShallowStableValue(refetchCachedPages)
 
+    const reusedRequestId = (rest as { [reuseRequestSymbol]?: string })[
+      reuseRequestSymbol
+    ]
+
     const promiseRef = useRef<T>(undefined)
 
     const subscriptionRemoved =
@@ -1883,6 +1888,7 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
           initiate(stableArg, {
             subscriptionOptions: stableSubscriptionOptions,
             forceRefetch: refetchOnMountOrArgChange,
+            [reuseRequestSymbol]: reusedRequestId,
             ...(isInfiniteQueryDefinition(endpointDefinitions[endpointName])
               ? {
                   initialPageParam: stableInitialPageParam,

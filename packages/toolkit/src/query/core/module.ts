@@ -83,7 +83,11 @@ import type {
   QueryRefApiEndpointInfiniteQuery,
   QueryRefApiEndpointQuery,
 } from './queryRef'
-import { createQueryRef, DEFAULT_QUERY_REF_RETAIN_FOR } from './queryRef'
+import {
+  createQueryRef,
+  DEFAULT_QUERY_REF_RETAIN_FOR,
+  reuseRequestSymbol,
+} from './queryRef'
 import type { CreateSelectorFunction } from 'reselect'
 
 /**
@@ -864,9 +868,15 @@ export const coreModule = ({
         const endpoint = (
           api.endpoints as Record<string, ApiEndpointQuery<any, any>>
         )[endpointName]
-        const { isError } = endpoint.select(arg)(getState())
+        const { isError, requestId } = endpoint.select(arg)(getState())
         return dispatch(
-          endpoint.initiate(arg, { subscribe: false, forceRefetch: isError }),
+          endpoint.initiate(arg, {
+            subscribe: false,
+            forceRefetch: isError,
+            // Keeps an endpoint's `forceRefetch` from refetching an entry
+            // that has no error
+            [reuseRequestSymbol]: isError ? undefined : requestId,
+          }),
         )
       }
 
@@ -915,6 +925,7 @@ export const coreModule = ({
                 subscribe: false
                 retainFor: number
                 initialPageParam?: unknown
+                [reuseRequestSymbol]?: string
               },
             ) => ThunkWithReturnValue<{ queryCacheKey: string }>,
           ) =>
@@ -923,11 +934,21 @@ export const coreModule = ({
             {
               retainFor = DEFAULT_QUERY_REF_RETAIN_FOR,
               initialPageParam,
-            }: { retainFor?: number; initialPageParam?: unknown } = {},
+              [reuseRequestSymbol]: reusedRequestId,
+            }: {
+              retainFor?: number
+              initialPageParam?: unknown
+              [reuseRequestSymbol]?: string
+            } = {},
           ): ThunkWithReturnValue<any> =>
           (dispatch) => {
             const { queryCacheKey } = dispatch(
-              initiate(arg, { subscribe: false, retainFor, initialPageParam }),
+              initiate(arg, {
+                subscribe: false,
+                retainFor,
+                initialPageParam,
+                [reuseRequestSymbol]: reusedRequestId,
+              }),
             )
             return createQueryRef({
               reducerPath,

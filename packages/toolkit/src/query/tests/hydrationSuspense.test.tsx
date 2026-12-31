@@ -1,5 +1,8 @@
 import { configureStore } from '@reduxjs/toolkit'
-import type { TypedQueryRef } from '@reduxjs/toolkit/query/react'
+import type {
+  TypedInfiniteQueryRef,
+  TypedQueryRef,
+} from '@reduxjs/toolkit/query/react'
 import {
   createApi,
   fakeBaseQuery,
@@ -10,6 +13,7 @@ import {
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { Component, StrictMode, Suspense, useEffect, useState } from 'react'
+import { renderToString } from 'react-dom/server'
 import { Provider } from 'react-redux'
 
 type Side = 'server' | 'client'
@@ -93,9 +97,16 @@ function setup() {
     return <div>fallback</div>
   }
 
-  const boundaries = (children: ReactNode) => (
+  const boundaries = (
+    children: ReactNode,
+    endpointName: 'getPost' | 'getFeed' = 'getPost',
+  ) => (
     <ErrorBoundary
-      onReset={() => client.dispatch(api.util.resetQueryError('getPost', 1))}
+      onReset={() =>
+        endpointName === 'getPost'
+          ? client.dispatch(api.util.resetQueryError('getPost', 1))
+          : client.dispatch(api.util.resetQueryError('getFeed', 1))
+      }
     >
       <Suspense fallback={<Fallback />}>{children}</Suspense>
     </ErrorBoundary>
@@ -125,7 +136,23 @@ function setup() {
     const { data } = api.endpoints.getFeed.useSuspenseInfiniteQuery(1)
     return <div data-testid="post">{data.pages.join(',')}</div>
   }
-  const FeedPage = () => boundaries(<FeedReader />)
+  const FeedPage = () => boundaries(<FeedReader />, 'getFeed')
+
+  function FeedRefReader({
+    queryRef,
+  }: {
+    queryRef: TypedInfiniteQueryRef<string, number, number>
+  }) {
+    return (
+      <div data-testid="post">
+        {useReadQuery(queryRef).data.pages.join(',')}
+      </div>
+    )
+  }
+  function FeedRefPage() {
+    const [queryRef] = api.endpoints.getFeed.useStartInfiniteQuery(1)
+    return boundaries(<FeedRefReader queryRef={queryRef} />, 'getFeed')
+  }
 
   const renderPage = async (page: ReactNode) => {
     await act(async () => {
@@ -140,7 +167,7 @@ function setup() {
     calls,
     settle,
     renderPage,
-    pages: { RefPage, SuspensePage, FeedPage },
+    pages: { RefPage, SuspensePage, FeedPage, FeedRefPage },
     fallbackCount: () => fallbacks,
   }
 }
@@ -231,39 +258,67 @@ describe.each([
   })
 })
 
-describe('hydrating a failed entry before the first render', () => {
-  async function hydrateFailure() {
-    const t = setup()
-    t.server.dispatch(t.api.endpoints.getPost.initiate(1))
-    await t.settle('server', { error: { message: 'secret' } })
-    t.client.dispatch(hydrate(t.api, t.server.dispatch(dehydrate(t.api))))
-    return t
-  }
+describe.each([
+  ['useStartQuery + useReadQuery', 'RefPage', 'getPost'],
+  ['useSuspenseQuery', 'SuspensePage', 'getPost'],
+  ['useStartInfiniteQuery + useReadQuery', 'FeedRefPage', 'getFeed'],
+  ['useSuspenseInfiniteQuery', 'FeedPage', 'getFeed'],
+] as const)(
+  'hydrating a failed entry before %s renders',
+  (_, pageName, endpointName) => {
+    async function hydrateFailure() {
+      const t = setup()
+      if (endpointName === 'getPost') {
+        t.server.dispatch(t.api.endpoints.getPost.initiate(1))
+      } else {
+        t.server.dispatch(t.api.endpoints.getFeed.initiate(1))
+      }
+      await t.settle('server', { error: { message: 'secret' } })
+      t.client.dispatch(hydrate(t.api, t.server.dispatch(dehydrate(t.api))))
+      return t
+    }
 
-  test('useSuspenseQuery throws the error without a request until resetQueryError', async () => {
-    const t = await hydrateFailure()
-    await t.renderPage(<t.pages.SuspensePage />)
-    expect(error()).toBe(redacted)
-    expect(t.calls).toEqual(['server'])
+    test.each([
+      ['default', false],
+      ['StrictMode', true],
+    ])(
+      'shows the error without a request until resetQueryError (%s)',
+      async (_, strict) => {
+        const t = await hydrateFailure()
+        const Page = t.pages[pageName]
+        await t.renderPage(
+          strict ? (
+            <StrictMode>
+              <Page />
+            </StrictMode>
+          ) : (
+            <Page />
+          ),
+        )
+        expect(error()).toBe(redacted)
+        expect(t.calls).toEqual(['server'])
 
-    await act(async () => {
-      fireEvent.click(screen.getByText('reset'))
+        await act(async () => {
+          fireEvent.click(screen.getByText('reset'))
+        })
+        await t.settle('client', { data: 'from client' })
+        expect(post()).toBe('from client')
+        expect(t.calls).toEqual(['server', 'client'])
+      },
+    )
+
+    test('a server render sends no request', async () => {
+      const t = await hydrateFailure()
+      const Page = t.pages[pageName]
+      renderToString(
+        <Provider store={t.client}>
+          <Page />
+        </Provider>,
+      )
+      expect(t.calls).toEqual(['server'])
     })
-    await t.settle('client', { data: 'from client' })
-    expect(post()).toBe('from client')
-    expect(t.calls).toEqual(['server', 'client'])
-  })
-
-  test('useStartQuery retries the request when it mounts', async () => {
-    const t = await hydrateFailure()
-    await t.renderPage(<t.pages.RefPage />)
-    expect(error()).toBeUndefined()
-    expect(screen.getByText('fallback')).toBeTruthy()
-    await t.settle('client', { data: 'from client' })
-    expect(post()).toBe('from client')
-    expect(t.calls).toEqual(['server', 'client'])
-  })
-})
+  },
+)
 
 describe.each([
   ['useStartQuery + useReadQuery', 'RefPage'],

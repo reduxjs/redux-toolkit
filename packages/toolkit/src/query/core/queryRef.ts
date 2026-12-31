@@ -12,6 +12,17 @@ import type { InfiniteData, QueryCacheKey } from './apiState'
 declare const queryRefTypes: unique symbol
 
 /**
+ * Internal `initiate` and `startQuery` option: a request ID. If the entry
+ * still holds the settled result of that request, no request is sent, even
+ * if the result is an error or the call would otherwise force a refetch.
+ *
+ * Uses `Symbol.for` because the `query/react` build bundles its own copy of
+ * this file.
+ */
+export const reuseRequestSymbol =
+  /* @__PURE__ */ Symbol.for('RTKQ/reuseRequest')
+
+/**
  * The data a query ref carries. A ref is plain data, so it survives
  * serialization (for example, a router loader result sent from the server
  * to the client). The reader finds the API through its own store.
