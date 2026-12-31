@@ -192,6 +192,8 @@
     "@size-limit/esbuild": "^12.1.0",
     "@size-limit/file": "^12.1.0",
     "@size-limit/webpack": "^12.1.0",
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/vitest-runner": "10.2.0",
     "@tanstack/intent": "^0.0.19",
     "@testing-library/dom": "^10.4.0",
     "@testing-library/react": "^16.0.1",
