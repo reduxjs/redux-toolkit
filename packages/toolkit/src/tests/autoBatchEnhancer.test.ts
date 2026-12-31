@@ -26,9 +26,13 @@ const counterSlice = createSlice({
     decrementUnbatched(state) {
       state.value -= 1
     },
+    throwUnbatched() {
+      throw new Error('reducer error')
+    },
   },
 })
-const { incrementBatched, decrementUnbatched } = counterSlice.actions
+const { incrementBatched, decrementUnbatched, throwUnbatched } =
+  counterSlice.actions
 
 const makeStore = (autoBatchOptions?: AutoBatchOptions) => {
   return configureStore({
@@ -243,6 +247,44 @@ describe.each(cases)(
       vitest.runAllTimers()
 
       expect(subscriptionNotifications).toBe(3)
+    })
+
+    test('Still notifies about batched actions if a non-batched action throws', () => {
+      store.dispatch(incrementBatched())
+      expect(() => store.dispatch(throwUnbatched())).toThrow('reducer error')
+      expect(store.getState().value).toBe(1)
+      expect(subscriptionNotifications).toBe(0)
+
+      vitest.runAllTimers()
+
+      expect(subscriptionNotifications).toBe(1)
+    })
+
+    test('Does not notify again if a listener throws for a non-batched action', () => {
+      const throwingListener = vi.fn(() => {
+        throw new Error('listener error')
+      })
+      store.subscribe(throwingListener)
+      store.dispatch(incrementBatched())
+      expect(() => store.dispatch(decrementUnbatched())).toThrow(
+        'listener error',
+      )
+
+      vitest.runAllTimers()
+
+      expect(throwingListener).toHaveBeenCalledTimes(1)
+      expect(subscriptionNotifications).toBe(1)
+    })
+
+    test('Does not notify if a non-batched action throws with nothing pending', () => {
+      store.dispatch(incrementBatched())
+      store.dispatch(decrementUnbatched())
+      expect(subscriptionNotifications).toBe(1)
+      expect(() => store.dispatch(throwUnbatched())).toThrow('reducer error')
+
+      vitest.runAllTimers()
+
+      expect(subscriptionNotifications).toBe(1)
     })
   },
 )
