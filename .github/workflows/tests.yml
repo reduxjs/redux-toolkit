@@ -28,6 +28,7 @@ jobs:
               - 'packages/toolkit/**'
               - 'examples/publish-ci/**'
               - 'examples/type-portability/**'
+              - '.github/ts-matrix/**'
               - '.github/workflows/tests.yml'
               - '.oxlintrc.json'
               - '.oxfmtrc.json'
@@ -167,6 +168,55 @@ jobs:
         working-directory: ./packages/toolkit
         run: ../../node_modules/.bin/vitest --run --typecheck
 
+  # Listed before `test-types` because GitHub appears to hand out runners in file
+  # order, and these are among the longest jobs.
+  test-type-portability:
+    name: 'Test Type Portability: ${{ matrix.group.name }}'
+    needs: [build]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ['24.x']
+        # Sparse matrix: All TS versions with bundler, boundary TS versions with nodenext
+        group:
+          - name: 'bundler'
+            examples: 'bundler'
+            ts: '5.6,5.9,6.0,7.0,7.1'
+          - name: 'nodenext'
+            examples: 'nodenext-cjs,nodenext-esm'
+            ts: '5.6,6.0,7.0,7.1'
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Must run before `setup-node`, or `cache: 'pnpm'` cannot locate the store.
+      - uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
+        with:
+          install: false
+
+      - name: Use node ${{ matrix.node }}
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: 'pnpm'
+
+      - name: Install deps
+        run: pnpm install
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: package
+          path: packages/toolkit
+
+      - name: Install TypeScript versions
+        working-directory: ./.github/ts-matrix
+        run: pnpm install --ignore-workspace --ignore-scripts --frozen-lockfile
+
+      - name: Test type portability with TS ${{ matrix.group.ts }}
+        working-directory: ./examples/type-portability
+        run: node check-all.mjs --tarball "$GITHUB_WORKSPACE/packages/toolkit/package.tgz" --examples "${{ matrix.group.examples }}" --ts "${{ matrix.group.ts }}"
+
   test-types:
     name: 'Test Types: TS ${{ matrix.ts }} and React ${{ matrix.react.version }}'
 
@@ -178,66 +228,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Sparse matrix: All TS versions with React 19, boundary TS versions with React 18
+        # Each job runs every TS version in its list. The versions are defined in
+        # `.github/ts-matrix/package.json`. React 18 only runs the boundary versions.
         include:
-          # React 19 × all TS versions
           - node: '24.x'
-            ts: '5.6'
+            ts: '5.6,5.9,6.0,7.0,7.1'
             react:
               {
                 version: '^19',
                 types: '^19',
                 react-dom: { version: '^19', types: '^19' },
               }
-          - node: '24.x'
-            ts: '5.7'
-            react:
-              {
-                version: '^19',
-                types: '^19',
-                react-dom: { version: '^19', types: '^19' },
-              }
-          - node: '24.x'
-            ts: '5.8'
-            react:
-              {
-                version: '^19',
-                types: '^19',
-                react-dom: { version: '^19', types: '^19' },
-              }
-          - node: '24.x'
-            ts: '5.9'
-            react:
-              {
-                version: '^19',
-                types: '^19',
-                react-dom: { version: '^19', types: '^19' },
-              }
-          - node: '24.x'
-            ts: '6.0'
-            react:
-              {
-                version: '^19',
-                types: '^19',
-                react-dom: { version: '^19', types: '^19' },
-              }
-          - node: '24.x'
-            ts: '7.0'
-            react:
-              {
-                version: '^19',
-                types: '^19',
-                react-dom: { version: '^19', types: '^19' },
-              }
-          - node: '24.x'
-            ts: 'next'
-            react:
-              {
-                version: '^19',
-                types: '^19',
-                react-dom: { version: '^19', types: '^19' },
-              }
-          # React 18 × boundary TS versions only (5.6, 6.0, 7.0, next).
           # The `@types/*` entries are pinned to exact versions for the same
           # reason as in `test-dist` above: `pnpm update -r @types/react@^18`
           # resolves to 18.3.12, which lacks the
@@ -245,23 +246,7 @@ jobs:
           # `query/react/buildHooks.ts` needs. Keep these in step with the
           # `test-dist` matrix.
           - node: '24.x'
-            ts: '5.6'
-            react:
-              {
-                version: '^18',
-                types: '18.3.31',
-                react-dom: { version: '^18', types: '18.3.7' },
-              }
-          - node: '24.x'
-            ts: '6.0'
-            react:
-              {
-                version: '^18',
-                types: '18.3.31',
-                react-dom: { version: '^18', types: '18.3.7' },
-              }
-          - node: '24.x'
-            ts: '7.0'
+            ts: '5.6,6.0,7.0,7.1'
             react:
               {
                 version: '^18',
@@ -272,9 +257,9 @@ jobs:
             ts: 'next'
             react:
               {
-                version: '^18',
-                types: '18.3.31',
-                react-dom: { version: '^18', types: '18.3.7' },
+                version: '^19',
+                types: '^19',
+                react-dom: { version: '^19', types: '^19' },
               }
 
     steps:
@@ -298,8 +283,15 @@ jobs:
       - name: Install React ${{ matrix.react.version }} and React-DOM ${{ matrix.react.react-dom.version }}
         run: pnpm update -r react@${{ matrix.react.version }} react-dom@${{ matrix.react.react-dom.version }} @types/react@${{ matrix.react.types }} @types/react-dom@${{ matrix.react.react-dom.types }}
 
-      - name: Install TypeScript ${{ matrix.ts }}
-        run: pnpm add typescript@${{ matrix.ts }}
+      - name: Install TypeScript versions
+        working-directory: ./.github/ts-matrix
+        run: pnpm install --ignore-workspace --ignore-scripts --frozen-lockfile
+
+      # Kept out of the manifest, because a lockfile would pin it to one nightly.
+      - name: Install TypeScript next
+        if: matrix.ts == 'next'
+        working-directory: ./.github/ts-matrix
+        run: pnpm add --ignore-workspace --ignore-scripts tsnext@npm:typescript@next
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -317,21 +309,10 @@ jobs:
       - name: Erase path aliases
         run: sed -i -e /@remap-prod-remove-line/d ./tsconfig.base.json
 
-      - name: Test types (TS 5.x)
-        if: startsWith(matrix.ts, '5.')
+      - name: Test types with TS ${{ matrix.ts }}
         env:
           TEST_DIST: true
-        run: |
-          pnpm exec tsc --version
-          pnpm type-tests
-
-      - name: Test types (TS 6.x/7.x/next)
-        if: ${{ !startsWith(matrix.ts, '5.') }}
-        env:
-          TEST_DIST: true
-        run: |
-          pnpm exec tsc --version
-          pnpm exec tsc -p tsconfig.test.json --noEmit --ignoreDeprecations 6.0
+        run: node scripts/typeTestMatrix.mjs --ts "${{ matrix.ts }}"
 
   test-published-artifact:
     name: Test Published Artifact ${{ matrix.example }}${{ matrix.bundler != 'default' && format(' ({0})', matrix.bundler) || '' }}${{ matrix.node != '24.x' && format(' (Node {0})', matrix.node) || '' }}
@@ -470,144 +451,3 @@ jobs:
       # does, so local binaries need `pnpm exec`.
       - name: Run are-the-types-wrong
         run: pnpm exec attw ./package.tgz --format table
-
-  test-type-portability:
-    name: 'Test Type Portability: TS ${{ matrix.ts }} + Node ${{ matrix.node }}'
-    needs: [build]
-    runs-on: ubuntu-latest
-    # `next` is a nightly build. A failure there flags an upcoming TypeScript
-    # change without failing the workflow.
-    continue-on-error: ${{ matrix.ts == 'next' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # Sparse matrix: All TS versions with bundler, boundary TS versions with nodenext
-        include:
-          # bundler × all TS versions
-          - node: '24.x'
-            ts: '5.6'
-            example: { name: 'bundler', moduleResolution: 'Bundler' }
-          - node: '24.x'
-            ts: '5.7'
-            example: { name: 'bundler', moduleResolution: 'Bundler' }
-          - node: '24.x'
-            ts: '5.8'
-            example: { name: 'bundler', moduleResolution: 'Bundler' }
-          - node: '24.x'
-            ts: '5.9'
-            example: { name: 'bundler', moduleResolution: 'Bundler' }
-          - node: '24.x'
-            ts: '6.0'
-            example: { name: 'bundler', moduleResolution: 'Bundler' }
-          - node: '24.x'
-            ts: '7.0'
-            example: { name: 'bundler', moduleResolution: 'Bundler' }
-          - node: '24.x'
-            ts: 'next'
-            example: { name: 'bundler', moduleResolution: 'Bundler' }
-          # nodenext-cjs × boundary TS versions only (5.6, 6.0, 7.0, next)
-          - node: '24.x'
-            ts: '5.6'
-            example: { name: 'nodenext-cjs', moduleResolution: 'NodeNext' }
-          - node: '24.x'
-            ts: '6.0'
-            example: { name: 'nodenext-cjs', moduleResolution: 'NodeNext' }
-          - node: '24.x'
-            ts: '7.0'
-            example: { name: 'nodenext-cjs', moduleResolution: 'NodeNext' }
-          - node: '24.x'
-            ts: 'next'
-            example: { name: 'nodenext-cjs', moduleResolution: 'NodeNext' }
-          # nodenext-esm × boundary TS versions only (5.6, 6.0, 7.0, next)
-          - node: '24.x'
-            ts: '5.6'
-            example: { name: 'nodenext-esm', moduleResolution: 'NodeNext' }
-          - node: '24.x'
-            ts: '6.0'
-            example: { name: 'nodenext-esm', moduleResolution: 'NodeNext' }
-          - node: '24.x'
-            ts: '7.0'
-            example: { name: 'nodenext-esm', moduleResolution: 'NodeNext' }
-          - node: '24.x'
-            ts: 'next'
-            example: { name: 'nodenext-esm', moduleResolution: 'NodeNext' }
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Must run before `setup-node`, or `cache: 'pnpm'` cannot locate the store.
-      - uses: pnpm/setup@84cb39b217b10273981911c288cd62326dc7c6d2 # v2.0.2
-        with:
-          install: false
-
-      - name: Use node ${{ matrix.node }}
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${{ matrix.node }}
-          cache: 'pnpm'
-
-      - name: Install deps
-        run: pnpm install
-
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: package
-          path: packages/toolkit
-
-      # Three flags here, none of them cosmetic.
-      #
-      # `--ignore-workspace`: pnpm resolves a dependency to a same-named
-      # workspace project whenever one exists, and that wins over a `file:`
-      # tarball specifier, over `linkWorkspacePackages: false`, and over a
-      # `pnpm-workspace.yaml` override. All three were tried and all three still
-      # produced `version: link:../../../packages/toolkit` in the lockfile - the
-      # job would have typechecked the unbuilt workspace sources instead of the
-      # published artifact. Detaching the example is the only thing that works.
-      #
-      # `--node-linker=hoisted`: a detached install does not inherit the root
-      # `pnpm-workspace.yaml`, so it falls back to pnpm's isolated layout, where
-      # immer lands at `node_modules/.pnpm/immer@11.1.17/node_modules/immer`.
-      # That path is not nameable, so every RTK Query util fails TS2883 ("cannot
-      # be named without a reference to 'Patch'"). Verified: hoisted passes,
-      # isolated produces 7 TS2883 errors.
-      #
-      # `--ignore-scripts`: a detached install does not inherit the root
-      # `allowBuilds` allowlist either and would fail on esbuild. This job only
-      # runs `tsc`, so no native binary is needed.
-      - name: Install build artifact
-        working-directory: ./examples/type-portability/${{ matrix.example.name }}
-        run: |
-          npm pkg delete dependencies.@reduxjs/toolkit
-          pnpm add --ignore-workspace --ignore-scripts --node-linker=hoisted "$GITHUB_WORKSPACE/packages/toolkit/package.tgz"
-
-      - name: Install TypeScript ${{ matrix.ts }}
-        working-directory: ./examples/type-portability/${{ matrix.example.name }}
-        run: pnpm add --ignore-workspace --ignore-scripts --node-linker=hoisted -D typescript@${{ matrix.ts }}
-
-      # `tsc` is invoked directly rather than through the package's own `test`
-      # script. `pnpm run` performs an implicit workspace install when the
-      # manifest and lockfile disagree, which re-links `@reduxjs/toolkit` back to
-      # the workspace sources and undoes the step above. `--ignore-workspace` on
-      # `pnpm run` does not prevent it.
-      - name: Test type portability with `moduleResolution ${{ matrix.example.moduleResolution }}`
-        working-directory: ./examples/type-portability/${{ matrix.example.name }}
-        run: rm -rf dist && node_modules/.bin/tsc -p tsconfig.json
-
-      - name: Check emitted declarations do not reference Immer types
-        working-directory: ./examples/type-portability/${{ matrix.example.name }}
-        run: node ../check-no-immer-types.mjs dist
-
-      - name: Test type portability with `moduleResolution Node10`
-        if: startsWith(matrix.ts, '5.')
-        working-directory: ./examples/type-portability/${{ matrix.example.name }}
-        run: rm -rf dist && node_modules/.bin/tsc -p tsconfig.json --module CommonJS --moduleResolution Node10 --preserveSymLinks --verbatimModuleSyntax false
-
-      # `npm --workspace=<name> pkg set` needed the root `workspaces` field to
-      # resolve the name, and that field went away with Yarn. Run inside the
-      # package directory, `npm pkg set` needs no workspace resolution at all.
-      - name: Test type portability with `moduleResolution Node10` and `type module` in `package.json`
-        if: (matrix.example.name == 'nodenext-esm' || matrix.example.name == 'bundler') && startsWith(matrix.ts, '5.')
-        working-directory: ./examples/type-portability/${{ matrix.example.name }}
-        run: |
-          npm pkg set type=module
-          rm -rf dist && node_modules/.bin/tsc -p tsconfig.json --module ESNext --moduleResolution Node10 --preserveSymLinks --verbatimModuleSyntax false
