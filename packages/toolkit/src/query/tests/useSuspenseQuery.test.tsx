@@ -862,6 +862,29 @@ describe('useSuspenseQuery', () => {
     },
   )
 
+  test('refetchOnMountOrArgChange refetches a result left by a render that never committed', async () => {
+    vi.useFakeTimers()
+    const t = setup()
+    function RefetchingView() {
+      const { data } = t.api.endpoints.getPost.useSuspenseQuery(1, {
+        refetchOnMountOrArgChange: true,
+      })
+      return <div data-testid="post">{data.title}</div>
+    }
+    const ui = (
+      <Suspense fallback={<div>fallback</div>}>
+        <RefetchingView />
+      </Suspense>
+    )
+    const { unmount } = await t.render(ui)
+    unmount()
+    await t.settle(1, 'data')
+    await tick(10_000)
+    await t.render(ui)
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    expect(t.calls).toEqual([1, 1])
+  })
+
   test('promise identity: initiate returns a new object per call; running lookup is stable while pending', async () => {
     const t = setup()
     const p1 = t.store.dispatch(

@@ -344,6 +344,7 @@ type SubscriptionHook = (
 
 type QueryStateHook = (arg: any) => {
   requestId?: string
+  fulfilledTimeStamp?: number
   isError: boolean
   isFetching: boolean
   error?: unknown
@@ -431,6 +432,27 @@ const getUncommittedStarts = createRequestTracker()
 // `useSuspenseQuery` threw.
 const getUncommittedSuspends = createRequestTracker()
 
+const REUSE_RESULT_MS = 5_000
+
+/**
+ * Whether the entry holds a recent result of a tracked request. React discards
+ * the state of a suspended first mount, so a retry of that render looks the
+ * same as a later, unrelated mount. The age limit is a guess between the two:
+ * a retry that commits after the limit sends one extra request if
+ * `refetchOnMountOrArgChange` is set. Failures have no limit, since retrying
+ * them during render can loop.
+ */
+const isUncommittedResult = (
+  ids: Set<string | undefined>,
+  {
+    requestId,
+    fulfilledTimeStamp,
+  }: { requestId?: string; fulfilledTimeStamp?: number },
+) =>
+  ids.has(requestId) &&
+  (fulfilledTimeStamp === undefined ||
+    Date.now() - fulfilledTimeStamp < REUSE_RESULT_MS)
+
 const selectEntry = (
   dispatch: ReturnType<QueryRefDispatchHook>,
   endpoint: QueryRefEndpoint,
@@ -492,7 +514,7 @@ export function buildStartQueryHook({
         entry.data === undefined &&
         entry.startedSeq === undefined
       const reusedRequestId =
-        isHydratedError || uncommittedStarts.has(entry.requestId)
+        isHydratedError || isUncommittedResult(uncommittedStarts, entry)
           ? entry.requestId
           : undefined
       const newRef = dispatch(
@@ -562,7 +584,7 @@ export function buildSuspenseQueryHook({
     // The request this component suspended on already has the data that
     // `refetchOnMountOrArgChange` asks for.
     const uncommittedSuspends = getUncommittedSuspends(dispatch)
-    const requestId = uncommittedSuspends.has(result.requestId)
+    const requestId = isUncommittedResult(uncommittedSuspends, result)
       ? result.requestId
       : undefined
     useEffect(() => {

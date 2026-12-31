@@ -1888,7 +1888,9 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
           initiate(stableArg, {
             subscriptionOptions: stableSubscriptionOptions,
             forceRefetch: refetchOnMountOrArgChange,
-            [reuseRequestSymbol]: reusedRequestId,
+            // Spread, because the published types this file is also checked
+            // against declare their own copy of the symbol
+            ...{ [reuseRequestSymbol]: reusedRequestId },
             ...(isInfiniteQueryDefinition(endpointDefinitions[endpointName])
               ? {
                   initialPageParam: stableInitialPageParam,

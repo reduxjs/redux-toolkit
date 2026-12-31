@@ -465,6 +465,32 @@ describe('useStartQuery + useReadQuery', () => {
     expect(screen.getByTestId('post').textContent).toBe('post 1')
   })
 
+  test('refetchOnMountOrArgChange refetches a result left by a render that never committed', async () => {
+    vi.useFakeTimers()
+    const t = setup()
+    function Suspends(): ReactNode {
+      throw new Promise(() => {})
+    }
+    function RefetchingParent({ abandon }: { abandon: boolean }) {
+      const [queryRef] = t.api.endpoints.getPost.useStartQuery(1, {
+        refetchOnMountOrArgChange: true,
+      })
+      return abandon ? <Suspends /> : <t.PostReader queryRef={queryRef} />
+    }
+    const view = (abandon: boolean) => (
+      <Suspense fallback={<div>fallback</div>}>
+        <RefetchingParent abandon={abandon} />
+      </Suspense>
+    )
+    const { unmount } = await t.render(view(true))
+    unmount()
+    await t.settle(1, 'data')
+    await tick(10_000)
+    await t.render(view(false))
+    expect(screen.getByTestId('post').textContent).toContain('post 1')
+    expect(t.calls).toEqual([1, 1])
+  })
+
   test('the entry stays while the parent is mounted, even without a reader', async () => {
     vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })

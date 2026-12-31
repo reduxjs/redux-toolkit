@@ -134,7 +134,7 @@ function PostPage({ id }: { id: number }) {
 }
 ```
 
-If the error boundary sits _above_ the component that calls `useStartQuery`, resetting the boundary remounts that component, and it retries on its own. `useSuspenseQuery` does not retry while the failed entry is in the cache, so it needs `resetQueryError` wherever the boundary is.
+Dispatch `resetQueryError` wherever the boundary is. If the boundary sits _above_ the component that calls `useStartQuery`, resetting it remounts that component, which usually retries on its own. It does not retry an error that was [hydrated from the server](./hydration.mdx#failed-requests), or one from a request whose component never finished mounting. `useSuspenseQuery` never retries on its own while the failed entry is in the cache.
 
 A failed refetch of an entry that already has data does not throw. The component keeps the data, and `isError` and `error` describe the failed refetch.
 
