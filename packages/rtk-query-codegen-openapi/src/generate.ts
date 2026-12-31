@@ -974,9 +974,7 @@ export async function generateApi(
               ? undefined
               : factory.createPropertyAssignment(
                   factory.createIdentifier('body'),
-                  isFlatArg
-                    ? rootObject
-                    : factory.createPropertyAccessExpression(rootObject, factory.createIdentifier(bodyParameter.name))
+                  isFlatArg ? rootObject : accessProperty(rootObject, bodyParameter.name)
                 ),
             returnsText
               ? factory.createPropertyAssignment('responseHandler', factory.createStringLiteral('content-type'))
