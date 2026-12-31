@@ -51,19 +51,22 @@ const { data, status, error, refetch } = store.dispatch(
 
 ## Computing the Interval from the Cache Entry
 
-`pollingInterval` can also be a function. It receives the current cache entry for the query (`data`, `error`, `status`, `originalArgs`, and so on) and returns the interval in milliseconds. This lets a query poll only while the server reports that work is still in progress:
+`pollingInterval` can also be a function. It receives the current cache entry for the query (`data`, `error`, `status`, `originalArgs`, and so on) and returns the interval in milliseconds.
+
+Suppose you want to poll while a job is running and stop if a request fails. If a refetch returns a 404, `data` can still contain the last successful response. Check the query's `status` before using the job's status to schedule another poll.
 
 ```tsx no-transpile title="src/Job.tsx"
 import * as React from 'react'
 import { useGetJobQuery } from './services/jobs'
 
 export const Job = ({ id }: { id: string }) => {
-  const { data } = useGetJobQuery(id, {
-    // Poll every second until the job finishes
-    pollingInterval: ({ data }) => (data?.status === 'running' ? 1000 : 0),
+  const { currentData, isError } = useGetJobQuery(id, {
+    pollingInterval: ({ status, data }) =>
+      status === 'fulfilled' && data?.status === 'running' ? 1000 : 0,
   })
 
-  return <div>{data?.status}</div>
+  if (isError) return <div>Could not check the job.</div>
+  return <div>{currentData?.status}</div>
 }
 ```
 
