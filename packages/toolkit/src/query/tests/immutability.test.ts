@@ -6,7 +6,10 @@ import {
   noopAdapter,
 } from '@reduxjs/toolkit'
 import { buildCreateApi, coreModule, createApi } from '@reduxjs/toolkit/query'
-import { mutativeAdapterWithPatches } from '../../immutability/tests/mutativeAdapter'
+import {
+  mutativeAdapterWithPatches,
+  nonFreezingMutativeAdapterWithPatches,
+} from '../../immutability/tests/mutativeAdapter'
 
 type Post = { id: number; title: string; tags: string[] }
 
@@ -27,9 +30,10 @@ function spyOnAdapter(adapter: ImmutabilityAdapter) {
 }
 
 describe.each([
-  ['Immer', immerAdapterWithPatches],
-  ['Mutative', mutativeAdapterWithPatches],
-])('createApi immutability: %s adapter', (_name, baseAdapter) => {
+  ['Immer', immerAdapterWithPatches, true],
+  ['Mutative', mutativeAdapterWithPatches, true],
+  ['non-freezing Mutative', nonFreezingMutativeAdapterWithPatches, false],
+])('createApi immutability: %s adapter', (_name, baseAdapter, freezes) => {
   function setup() {
     const adapter = spyOnAdapter(baseAdapter)
     let title = 'first'
@@ -104,6 +108,20 @@ describe.each([
     )
     expect(adapter.patches.produceWithPatches).toHaveBeenCalledTimes(1)
     expect(adapter.patches.applyPatches).toHaveBeenCalled()
+  })
+
+  it('leaves freezing cached data to the adapter', async () => {
+    const { api, store } = setup()
+    const select = () => api.endpoints.getPost.select(1)(store.getState()).data!
+    await store.dispatch(api.endpoints.getPost.initiate(1))
+    expect(Object.isFrozen(select())).toBe(freezes)
+
+    store.dispatch(
+      api.util.updateQueryData('getPost', 1, (draft) => {
+        draft.title = 'changed'
+      }),
+    )
+    expect(Object.isFrozen(select())).toBe(freezes)
   })
 
   it('updates, patches and undoes cached data', async () => {

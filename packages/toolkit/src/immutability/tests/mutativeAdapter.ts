@@ -1,3 +1,4 @@
+import type { Draft, ImmutabilityAdapter, Patch } from '@reduxjs/toolkit'
 import type { Options } from 'mutative'
 import {
   apply,
@@ -8,8 +9,6 @@ import {
   original,
   rawReturn,
 } from 'mutative'
-import type { Draft } from '../../draftTypes'
-import type { ImmutabilityAdapter, Patch } from '../adapter'
 
 type Recipe<T> = (draft: Draft<T>) => T | Draft<T> | void
 
@@ -118,6 +117,32 @@ export const mutativeAdapter: ImmutabilityAdapter = {
     (isDraft(value) ? current(value as object) : value) as T,
   original: <T>(value: T | Draft<T>) =>
     (isDraft(value) ? original(value as object) : value) as T,
+}
+
+/**
+ * Mutative does not freeze by default, so this is how an app would see it
+ * without `enableAutoFreeze`.
+ */
+export const nonFreezingMutativeAdapterWithPatches: ImmutabilityAdapter = {
+  ...mutativeAdapter,
+  produce: <T>(base: T, recipe: Recipe<T>) =>
+    create(base as object, wrapRecipe(recipe) as (draft: object) => void, {
+      mark,
+    }) as T,
+  freezeDraftable: (value) => value,
+  patches: {
+    produceWithPatches: <T>(base: T, recipe: Recipe<T>) =>
+      create(base as object, wrapRecipe(recipe) as (draft: object) => void, {
+        mark,
+        enablePatches: true,
+      }) as unknown as readonly [T, Patch[], Patch[]],
+    applyPatches: <T>(base: T | Draft<T>, patches: readonly Patch[]) =>
+      (isDraft(base)
+        ? apply(base as object, patches as Patch[])
+        : apply<object, true>(base as object, patches as Patch[], {
+            mark,
+          })) as T,
+  },
 }
 
 export const mutativeAdapterWithPatches: ImmutabilityAdapter = {

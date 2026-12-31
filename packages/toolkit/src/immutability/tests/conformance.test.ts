@@ -1,7 +1,6 @@
-import { configureStore } from '@reduxjs/toolkit'
+import { configureStore, immerAdapterWithPatches } from '@reduxjs/toolkit'
 import { createApi } from '@reduxjs/toolkit/query'
 import { enableMapSet } from 'immer'
-import { immerAdapterWithPatches } from '../immerAdapter'
 import { runImmutabilityAdapterConformance } from './conformance'
 import { mutativeAdapterWithPatches } from './mutativeAdapter'
 
