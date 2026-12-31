@@ -1,4 +1,4 @@
-import { configureStore } from '@reduxjs/toolkit'
+import { configureStore, immerAdapterWithPatches } from '@reduxjs/toolkit'
 import {
   ApiProvider,
   buildCreateApi,
@@ -94,7 +94,7 @@ describe('ApiProvider', () => {
     )
 
     const createApiWithCustomContext = buildCreateApi(
-      coreModule(),
+      coreModule({ immutability: immerAdapterWithPatches }),
       reactHooksModule({
         hooks: {
           useStore: createStoreHook(customContext),

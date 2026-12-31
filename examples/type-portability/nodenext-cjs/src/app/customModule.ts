@@ -6,10 +6,12 @@ import type {
   Module,
 } from '@reduxjs/toolkit/query'
 
+import RTK = require('@reduxjs/toolkit')
 import RTKQuery = require('@reduxjs/toolkit/query')
 
 import coreModule = RTKQuery.coreModule
 import buildCreateApi = RTKQuery.buildCreateApi
+import immerAdapterWithPatches = RTK.immerAdapterWithPatches
 
 namespace customModuleFile {
   export const customModuleName = Symbol('customModule')
@@ -35,7 +37,10 @@ namespace customModuleFile {
     },
   })
 
-  export const myCreateApi = buildCreateApi(coreModule(), myModule())
+  export const myCreateApi = buildCreateApi(
+    coreModule({ immutability: immerAdapterWithPatches }),
+    myModule(),
+  )
 }
 
 // If we remove this, We should get a TypeScript error.

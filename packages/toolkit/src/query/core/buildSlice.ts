@@ -1,13 +1,16 @@
-import type { PayloadAction, UnknownAction } from '@reduxjs/toolkit'
+import type {
+  ImmutabilityAdapter,
+  PayloadAction,
+  UnknownAction,
+} from '@reduxjs/toolkit'
 import {
+  buildCreateSlice,
   combineReducers,
   createAction,
-  createSlice,
   isAnyOf,
   isFulfilled,
   isRejected,
   isRejectedWithValue,
-  createNextState,
   prepareAutoBatched,
   SHOULD_AUTOBATCH,
   nanoid,
@@ -55,7 +58,6 @@ import {
   type FullTagDescription,
   type QueryDefinition,
 } from '../endpointDefinitions'
-import { applyPatches, original, isDraft } from '../utils/immerImports'
 import {
   INTERNAL_PREFIX,
   onFocus,
@@ -72,7 +74,6 @@ import type { ApiContext } from '../apiTypes'
 import { isUpsertQuery } from './buildInitiate'
 import type { InternalSerializeQueryArgs } from '../defaultSerializeQueryArgs'
 import type { UnwrapPromise } from '../tsHelpers'
-import { getCurrent } from '../utils/getCurrent'
 
 /**
  * A typesafe single entry to be upserted into the cache
@@ -248,6 +249,7 @@ export function buildSlice({
   },
   assertTagType,
   config,
+  immutability,
 }: {
   reducerPath: string
   queryThunk: QueryThunk
@@ -260,7 +262,9 @@ export function buildSlice({
     ConfigState<string>,
     'online' | 'focused' | 'middlewareRegistered'
   >
+  immutability: Required<ImmutabilityAdapter>
 }) {
+  const createSlice = buildCreateSlice({ immutability })
   const resetApiState = createAction(`${reducerPath}/resetApiState`)
 
   function writePendingCacheEntry(
@@ -353,19 +357,21 @@ export function buildSlice({
       if (substate.data !== undefined) {
         const { fulfilledTimeStamp, arg, baseQueryMeta, requestId } = meta
         // There's existing cache data. Let the user merge it in themselves.
-        // We're already inside an Immer-powered reducer, and the user could just mutate `substate.data`
+        // We're already inside a drafting reducer, and the user could just mutate `substate.data`
         // themselves inside of `merge()`. But, they might also want to return a new value.
-        // Try to let Immer figure that part out, save the result, and assign it to `substate.data`.
-        let newData = createNextState(substate.data, (draftSubstateData) => {
-          // As usual with Immer, you can mutate _or_ return inside here, but not both
-          return merge(draftSubstateData, payload, {
-            arg: arg.originalArgs,
-            baseQueryMeta,
-            fulfilledTimeStamp,
-            requestId,
-          })
-        })
-        substate.data = newData
+        // Let a nested `produce` handle both cases, and assign the result to `substate.data`.
+        substate.data = immutability.produce(
+          substate.data,
+          (draftSubstateData) => {
+            // You can mutate _or_ return inside here, but not both
+            return merge(draftSubstateData, payload, {
+              arg: arg.originalArgs,
+              baseQueryMeta,
+              fulfilledTimeStamp,
+              requestId,
+            })
+          },
+        )
       } else {
         // Presumably a fresh request. Just cache the response data.
         substate.data = payload
@@ -375,7 +381,7 @@ export function buildSlice({
       substate.data =
         (definitions[meta.arg.endpointName].structuralSharing ?? true)
           ? copyWithStructuralSharing(
-              isDraft(substate.data) ? original(substate.data) : substate.data,
+              immutability.original(substate.data),
               payload,
             )
           : payload
@@ -542,7 +548,10 @@ export function buildSlice({
           >,
         ) {
           updateQuerySubstateIfExists(draft, queryCacheKey, (substate) => {
-            substate.data = applyPatches(substate.data as any, patches.concat())
+            substate.data = immutability.patches.applyPatches(
+              substate.data,
+              patches,
+            )
           })
         },
         prepare: prepareAutoBatched<
@@ -680,7 +689,7 @@ export function buildSlice({
           >,
         ) {
           // Read `keys` without drafting it, so unchanged entries cost no copies
-          const currentKeys = getCurrent(draft.keys)
+          const currentKeys = immutability.current(draft.keys)
           const writtenKeys = new Set<QueryCacheKey>()
           for (const { queryCacheKey, providedTags } of action.payload) {
             if (
@@ -776,7 +785,7 @@ export function buildSlice({
     draft: InvalidationState<any>,
     queryCacheKey: QueryCacheKey,
   ) {
-    const existingTags = getCurrent(draft.keys[queryCacheKey] ?? [])
+    const existingTags = immutability.current(draft.keys[queryCacheKey] ?? [])
 
     // Delete this cache key from any existing tags that may have provided it
     for (const tag of existingTags) {
@@ -785,9 +794,9 @@ export function buildSlice({
       const tagSubscriptions = draft.tags[tagType]?.[tagId]
 
       if (tagSubscriptions) {
-        draft.tags[tagType][tagId] = getCurrent(tagSubscriptions).filter(
-          (qc) => qc !== queryCacheKey,
-        )
+        draft.tags[tagType][tagId] = immutability
+          .current(tagSubscriptions)
+          .filter((qc) => qc !== queryCacheKey)
       }
     }
 
@@ -860,7 +869,7 @@ export function buildSlice({
     reducers: {
       subscriptionsUpdated: {
         reducer(state, action: PayloadAction<Patch[]>) {
-          return applyPatches(state, action.payload)
+          return immutability.patches.applyPatches(state, action.payload)
         },
         prepare: prepareAutoBatched<Patch[]>(),
       },

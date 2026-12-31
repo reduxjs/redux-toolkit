@@ -1,4 +1,4 @@
-import type { UnknownAction } from '@reduxjs/toolkit'
+import type { ImmutabilityAdapter, UnknownAction } from '@reduxjs/toolkit'
 import { weakMapMemoize } from 'reselect'
 import type { Api, ApiContext, Module, ModuleName } from './apiTypes'
 import { getEndpointDefinition } from './apiTypes'
@@ -314,6 +314,32 @@ export interface CreateApiOptions<
    * ```
    */
   skipSchemaValidation?: boolean | SchemaType[]
+
+  /**
+   * Defaults to the adapter passed to `coreModule`, which is `immerAdapterWithPatches` for the prebuilt `createApi`.
+   *
+   * The adapter for the immutable update library that this API slice uses for its reducers, `merge`, `updateQueryData` and `patchQueryData`. The adapter must have `patches` support, or `createApi` throws an error.
+   *
+   * This option changes which library is used, but the prebuilt `createApi` still includes Immer in your bundle. To remove Immer, [build your own `createApi`](../usage/customizing-create-api.mdx#using-a-different-immutable-update-library).
+   *
+   * @example
+   * ```ts
+   * // codeblock-meta no-transpile
+   * import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react'
+   * import { myAdapterWithPatches } from './myAdapter'
+   *
+   * const api = createApi({
+   *   baseQuery: fetchBaseQuery({ baseUrl: '/' }),
+   *   // highlight-start
+   *   immutability: myAdapterWithPatches,
+   *   // highlight-end
+   *   endpoints: (build) => ({
+   *     // ...endpoints
+   *   }),
+   * })
+   * ```
+   */
+  immutability?: ImmutabilityAdapter
 }
 
 export type CreateApi<Modules extends ModuleName> = {
@@ -341,7 +367,7 @@ export type CreateApi<Modules extends ModuleName> = {
  * ```ts
  * const MyContext = React.createContext<ReactReduxContextValue | null>(null);
  * const customCreateApi = buildCreateApi(
- *   coreModule(),
+ *   coreModule({ immutability: immerAdapterWithPatches }),
  *   reactHooksModule({
  *     hooks: {
  *       useDispatch: createDispatchHook(MyContext),

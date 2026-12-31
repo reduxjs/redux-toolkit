@@ -1,4 +1,8 @@
-import { createSelectorCreator, lruMemoize } from '@reduxjs/toolkit'
+import {
+  createSelectorCreator,
+  immerAdapterWithPatches,
+  lruMemoize,
+} from '@reduxjs/toolkit'
 import {
   buildCreateApi,
   coreModule,
@@ -21,7 +25,7 @@ const MyContext = React.createContext<ReactReduxContextValue | null>(null)
 describe('buildCreateApi', () => {
   test('Works with all hooks provided', async () => {
     const customCreateApi = buildCreateApi(
-      coreModule(),
+      coreModule({ immutability: immerAdapterWithPatches }),
       reactHooksModule({
         hooks: {
           useDispatch: createDispatchHook(MyContext),
@@ -86,7 +90,7 @@ describe('buildCreateApi', () => {
   test("Throws an error if you don't provide all hooks", async () => {
     const callBuildCreateApi = () => {
       const customCreateApi = buildCreateApi(
-        coreModule(),
+        coreModule({ immutability: immerAdapterWithPatches }),
         reactHooksModule({
           // @ts-ignore
           hooks: {
@@ -108,7 +112,7 @@ describe('buildCreateApi', () => {
     const memoize = vi.fn(lruMemoize)
     const createSelector = createSelectorCreator(memoize)
     const createApi = buildCreateApi(
-      coreModule({ createSelector }),
+      coreModule({ immutability: immerAdapterWithPatches, createSelector }),
       reactHooksModule({ createSelector }),
     )
     const api = createApi({

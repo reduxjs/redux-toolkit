@@ -2,12 +2,12 @@ import type {
   AsyncThunk,
   AsyncThunkPayloadCreator,
   Draft,
+  ImmutabilityAdapter,
   Patch,
   ThunkAction,
   ThunkDispatch,
   UnknownAction,
 } from '@reduxjs/toolkit'
-import { isDraftable, produceWithPatches } from '../utils/immerImports'
 import type { Api, ApiContext } from '../apiTypes'
 import type {
   BaseQueryError,
@@ -359,11 +359,11 @@ export type RemoveQueryDataThunk<
  */
 export type PatchCollection = {
   /**
-   * An `immer` Patch describing the cache update.
+   * The patches describing the cache update.
    */
   patches: Patch[]
   /**
-   * An `immer` Patch to revert the cache update.
+   * The patches that revert the cache update.
    */
   inversePatches: Patch[]
   /**
@@ -406,6 +406,7 @@ export function buildThunks<
   catchSchemaFailure: globalCatchSchemaFailure,
   skipSchemaValidation: globalSkipSchemaValidation,
   getRuntimeForState,
+  immutability,
 }: {
   baseQuery: BaseQuery
   reducerPath: ReducerPath
@@ -418,6 +419,7 @@ export function buildThunks<
   catchSchemaFailure: SchemaFailureConverter<BaseQuery> | undefined
   skipSchemaValidation: boolean | SchemaType[] | undefined
   getRuntimeForState: (getState: () => unknown) => StoreRuntime | undefined
+  immutability: Required<ImmutabilityAdapter>
 }) {
   type State = ApiRootState<any, string, ReducerPath>
 
@@ -538,11 +540,12 @@ export function buildThunks<
         return ret
       }
       if ('data' in currentState) {
-        if (isDraftable(currentState.data)) {
-          const [, patches, inversePatches] = produceWithPatches(
-            currentState.data,
-            updateRecipe,
-          )
+        if (immutability.isDraftable(currentState.data)) {
+          const [, patches, inversePatches] =
+            immutability.patches.produceWithPatches(
+              currentState.data,
+              updateRecipe,
+            )
           ret.patches.push(...patches)
           ret.inversePatches.push(...inversePatches)
         } else {
