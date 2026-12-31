@@ -68,8 +68,8 @@ type ExtraModules<Modules, Names extends keyof Modules> = [Names] extends [
 
 /**
  * The part of `Api` that functions such as `hydrate` infer the type
- * arguments from. Inferring them from `Api` itself makes TypeScript walk every
- * field, which costs about 70,000 to 290,000 instantiations.
+ * arguments from. This is much cheaper than inferring them from `Api` itself,
+ * which makes TypeScript walk every field.
  */
 export interface ApiLike<
   BaseQuery extends BaseQueryFn,

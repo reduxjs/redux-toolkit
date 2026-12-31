@@ -497,7 +497,7 @@ export function dehydrate(
             ) {
               return { error: redactError(settled.error, candidate) }
             }
-            if (removed && process.env.NODE_ENV !== 'production') {
+            if (process.env.NODE_ENV !== 'production' && removed) {
               console.warn(
                 `RTK Query: "${queryCacheKey}" was ${removed === 'reset' ? 'cleared by `resetApiState`' : 'removed'} after \`dehydrate\` and before its request settled, so the client will drop the entry and fetch it again. To send the result, wait for running queries (\`getRunningQueriesThunk\`) before removing entries or calling \`resetApiState\`.`,
               )
