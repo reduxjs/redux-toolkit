@@ -256,6 +256,226 @@ function escapeCommentText(text: unknown) {
 }
 
 /**
+ * Returns the lowercased media type token, without any parameters.
+ *
+ * @internal
+ */
+function mediaTypeToken(contentType: string): string {
+  return (contentType.split(';', 1)[0] ?? '').trim().toLowerCase();
+}
+
+/**
+ * Finds the `multipart/form-data` media type entry of a request body.
+ *
+ * @internal
+ */
+function getMultipartFormDataMediaType(body: OpenAPIV3.RequestBodyObject): OpenAPIV3.MediaTypeObject | undefined {
+  const content = body.content ?? {};
+  const contentType = Object.keys(content).find((type) => mediaTypeToken(type) === 'multipart/form-data');
+  return contentType ? content[contentType] : undefined;
+}
+
+/**
+ * Whether a request body must be sent as `multipart/form-data`. Bodies that
+ * also offer JSON or the any-type wildcard keep the existing raw object behavior.
+ *
+ * @internal
+ */
+function usesMultipartFormData(body: OpenAPIV3.RequestBodyObject): boolean {
+  if (!getMultipartFormDataMediaType(body)) return false;
+  return !Object.keys(body.content ?? {}).some((contentType) => {
+    const mediaType = mediaTypeToken(contentType);
+    return mediaType === '*/*' || mediaType === 'application/json' || mediaType.endsWith('+json');
+  });
+}
+
+/**
+ * Splits a comma-separated media type list while honoring quoted strings.
+ * OpenAPI encoding content types are static, so this parsing happens during
+ * generation rather than in every generated client.
+ *
+ * @internal
+ */
+function splitContentTypes(value: string): string[] {
+  const parts = [''];
+  let inQuotes = false;
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value.charAt(index);
+    if (char === ',' && !inQuotes) {
+      parts.push('');
+      continue;
+    }
+    parts[parts.length - 1] += char;
+    if (char === '\\' && inQuotes) {
+      index += 1;
+      parts[parts.length - 1] += value.charAt(index);
+    } else if (char === '"') {
+      inQuotes = !inQuotes;
+    }
+  }
+  return parts.map((part) => part.trim()).filter((part) => part.length > 0);
+}
+
+/**
+ * Builds a lookup of the concrete content types OpenAPI declares for each
+ * multipart property.
+ *
+ * @internal
+ */
+function getMultipartContentTypesExpression(
+  mediaType: OpenAPIV3.MediaTypeObject | undefined
+): ts.Expression | undefined {
+  const entries = Object.entries(mediaType?.encoding ?? {}).flatMap(([property, encoding]) =>
+    typeof encoding.contentType === 'string' ? [[property, encoding.contentType] as const] : []
+  );
+  if (entries.length === 0) return undefined;
+
+  return factory.createObjectLiteralExpression(
+    entries.map(([property, contentType]) =>
+      createPropertyAssignment(
+        property,
+        factory.createArrayLiteralExpression(
+          splitContentTypes(contentType).map((type) => factory.createStringLiteral(type)),
+          false
+        )
+      )
+    ),
+    true
+  );
+}
+
+/**
+ * Generates the helper multipart endpoints use to build their `FormData`.
+ * Existing `FormData` values pass through so callers can keep control over
+ * file names and part order. Object values are serialized as JSON and arrays
+ * repeat the same key. Explicit concrete part types are carried by blob parts.
+ * Parameters are not reinterpreted beyond choosing a listed type; the platform
+ * `Blob` constructor owns their normalization. Types containing characters the
+ * platform cannot represent at all are rejected before a part is sent.
+ *
+ * @internal
+ */
+function generateCreateFormDataHelper(): ts.VariableStatement {
+  const source = `const createFormData = (body: unknown, contentTypes?: { [key: string]: string[] }) => {
+  if (body == null) return undefined;
+  if (
+    body instanceof globalThis.FormData ||
+    globalThis.Object.prototype.toString.call(body) === "[object FormData]"
+  ) {
+    return body;
+  }
+  const formData = new globalThis.FormData();
+  const isBlob = (part: unknown): part is globalThis.Blob =>
+    part instanceof globalThis.Blob ||
+    globalThis.Object.prototype.toString.call(part) === "[object Blob]" ||
+    globalThis.Object.prototype.toString.call(part) === "[object File]";
+  const mediaTypeOf = (type: string) => (type.split(";", 1)[0] ?? "").trim().toLowerCase();
+  const isJsonType = (type: string) => /[/+]json$/.test(mediaTypeOf(type));
+  const isBareTextPlain = (type: string) => type.trim().toLowerCase() === "text/plain";
+  const printableType = (type: string) => {
+    for (let index = 0; index < type.length; index += 1) {
+      const code = type.charCodeAt(index);
+      if (code < 32 || code > 126) {
+        throw new globalThis.TypeError(
+          "Cannot serialize multipart content type " + type + " because standard Blob cannot represent it",
+        );
+      }
+    }
+    return type;
+  };
+  const charsetOf = (type: string) => {
+    for (const parameter of type.split(";").slice(1)) {
+      const separator = parameter.indexOf("=");
+      if (separator < 0) continue;
+      if (parameter.slice(0, separator).trim().toLowerCase() !== "charset") continue;
+      return parameter
+        .slice(separator + 1)
+        .trim()
+        .replace(/^"|"$/g, "")
+        .toLowerCase();
+    }
+  };
+  const textType = (text: string, type: string) => {
+    printableType(type);
+    const charset = charsetOf(type);
+    const isUtf8 = charset === undefined || charset === "utf-8" || charset === "utf8";
+    const isAsciiCompatible =
+      charset === "us-ascii" || /^iso-8859-\\d+$/.test(charset ?? "") || /^windows-125\\d$/.test(charset ?? "");
+    if (!isUtf8 && (!isAsciiCompatible || /[^\\x00-\\x7F]/.test(text))) {
+      throw new globalThis.TypeError(
+        "Cannot serialize multipart text as " + type + " because standard Blob always encodes text as UTF-8",
+      );
+    }
+    return type;
+  };
+  const append = (key: string, value: unknown) => {
+    const listedTypes = contentTypes?.[key] ?? [];
+    const concreteTypes = listedTypes.filter((type) => {
+      const mediaType = mediaTypeOf(type);
+      return mediaType.length > 0 && !mediaType.includes("*");
+    });
+    const singleType = listedTypes.length === 1 ? concreteTypes[0] : undefined;
+    const scalarType = concreteTypes.some(isBareTextPlain) ? undefined : concreteTypes[0];
+    const objectType = concreteTypes.find(isJsonType) ?? concreteTypes[0] ?? "application/json";
+
+    for (const item of globalThis.Array.isArray(value) ? value : [value]) {
+      if (item === undefined) continue;
+      if (isBlob(item)) {
+        if (singleType !== undefined && item.type !== singleType.toLowerCase()) {
+          const name = (item as { name?: unknown }).name;
+          const encodedBlob = new globalThis.Blob([item], { type: printableType(singleType) });
+          if (typeof name === "string") {
+            formData.append(key, encodedBlob, name);
+          } else {
+            formData.append(key, encodedBlob);
+          }
+        } else {
+          formData.append(key, item);
+        }
+        continue;
+      }
+      if (typeof item === "string" || typeof item === "number" || typeof item === "boolean") {
+        if (scalarType !== undefined) {
+          const text = isJsonType(scalarType)
+            ? globalThis.JSON.stringify(item) ?? "null"
+            : globalThis.String(item);
+          formData.append(key, new globalThis.Blob([text], { type: textType(text, scalarType) }));
+        } else {
+          formData.append(key, globalThis.String(item));
+        }
+        continue;
+      }
+
+      if (!isJsonType(objectType)) {
+        throw new globalThis.TypeError(
+          "Cannot serialize an object multipart part as " +
+            objectType +
+            "; only JSON object encodings are supported",
+        );
+      }
+      const json = globalThis.JSON.stringify(item) ?? "null";
+      formData.append(key, new globalThis.Blob([json], { type: textType(json, objectType) }));
+    }
+  };
+  for (const [key, value] of globalThis.Object.entries(body as { [key: string]: unknown })) {
+    append(key, value);
+  }
+  return formData;
+};`;
+
+  const sourceFile = ts.createSourceFile('createFormData.ts', source, ts.ScriptTarget.ES2022, false, ts.ScriptKind.TS);
+  const statement = sourceFile.statements[0] as ts.VariableStatement;
+  // Parsed positions refer to the helper template rather than the generated
+  // source file, so the printer can otherwise omit string literals.
+  const makeSynthetic = (node: ts.Node): void => {
+    ts.setTextRange(node, { pos: -1, end: -1 });
+    ts.forEachChild(node, makeSynthetic);
+  };
+  makeSynthetic(statement);
+  return statement;
+}
+
+/**
  * Attaches the OpenAPI description of a query argument to a node as a
  * leading JSDoc comment, so the generated types carry the spec's own
  * documentation. Returns the node unchanged when there is no description.
@@ -443,6 +663,11 @@ export async function generateApi(
     operationMatches(filterEndpoints, operationIdTransformer)
   );
 
+  const anyMultipartFormData = operationDefinitions.some(({ operation }) => {
+    if (!operation.requestBody) return false;
+    return usesMultipartFormData(resolve(operation.requestBody, ctx));
+  });
+
   const resultFile = ts.createSourceFile(
     'someFileName.ts',
     '',
@@ -498,23 +723,26 @@ export async function generateApi(
     apiFile = apiFile.replace(/\.[jt]sx?$/, '');
   }
 
+  const endpointDefinitions = factory.createObjectLiteralExpression(
+    operationDefinitions.map((operationDefinition) =>
+      generateEndpoint({
+        operationDefinition,
+        overrides: getOverrides(operationDefinition, endpointOverrides, operationIdTransformer),
+      })
+    ),
+    true
+  );
+
   return printer.printNode(
     ts.EmitHint.Unspecified,
     factory.createSourceFile(
       [
         generateImportNode(apiFile, { [apiImport]: 'api' }),
+        ...(anyMultipartFormData ? [generateCreateFormDataHelper()] : []),
         ...(tag ? [generateTagTypes({ addTagTypes: extractAllTagTypes({ operationDefinitions }) })] : []),
         generateCreateApiCall({
           tag,
-          endpointDefinitions: factory.createObjectLiteralExpression(
-            operationDefinitions.map((operationDefinition) =>
-              generateEndpoint({
-                operationDefinition,
-                overrides: getOverrides(operationDefinition, endpointOverrides, operationIdTransformer),
-              })
-            ),
-            true
-          ),
+          endpointDefinitions,
         }),
         factory.createExportDeclaration(
           undefined,
@@ -725,7 +953,8 @@ export async function generateApi(
 
     if (requestBody) {
       const body = resolve(requestBody, ctx);
-      const schema = getSchemaFromContent(body.content);
+      const multipartSchema = usesMultipartFormData(body) ? getMultipartFormDataMediaType(body)?.schema : undefined;
+      const schema = multipartSchema ?? getSchemaFromContent(body.content);
       const type = getTypeFromSchema(ctx, schema);
       const schemaName = camelCase(
         (type as any).name ||
@@ -894,8 +1123,29 @@ export async function generateApi(
     const { path, verb } = operationDefinition;
 
     const bodyParameter = Object.values(queryArg).find((def) => def.origin === 'body');
+    const isMultipartFormData = bodyParameter !== undefined && usesMultipartFormData(bodyParameter.body);
+    const multipartMediaType = isMultipartFormData ? getMultipartFormDataMediaType(bodyParameter.body) : undefined;
+    const multipartContentTypes = getMultipartContentTypesExpression(multipartMediaType);
 
     const rootObject = factory.createIdentifier('queryArg');
+
+    /**
+     * Builds the expression reading the request body argument, which is
+     * the root object itself when it is the only (flat) argument.
+     *
+     * @returns The expression evaluating to the request body argument.
+     *
+     * @internal
+     */
+    function bodyArgumentExpression() {
+      if (!bodyParameter) return factory.createIdentifier('undefined');
+      return isFlatArg
+        ? factory.createIdentifier(rootObject.text)
+        : factory.createPropertyAccessExpression(
+            factory.createIdentifier(rootObject.text),
+            factory.createIdentifier(bodyParameter.name)
+          );
+    }
 
     /**
      * Selects the query arguments that came from parameters in a given
@@ -949,6 +1199,44 @@ export async function generateApi(
       );
     }
 
+    const bodyAssignment = () => {
+      if (bodyParameter === undefined) return undefined;
+      if (!isMultipartFormData) {
+        return factory.createPropertyAssignment(factory.createIdentifier('body'), bodyArgumentExpression());
+      }
+      return factory.createPropertyAssignment(
+        factory.createIdentifier('body'),
+        factory.createCallExpression(factory.createIdentifier('createFormData'), undefined, [
+          bodyArgumentExpression(),
+          ...(multipartContentTypes ? [multipartContentTypes] : []),
+        ])
+      );
+    };
+
+    const requestObjectLiteral = () =>
+      factory.createObjectLiteralExpression(
+        [
+          factory.createPropertyAssignment(
+            factory.createIdentifier('url'),
+            generatePathExpression(path, pickParams('path'), rootObject, isFlatArg, encodePathParams)
+          ),
+          isQuery && verb.toUpperCase() === 'GET'
+            ? undefined
+            : factory.createPropertyAssignment(
+                factory.createIdentifier('method'),
+                factory.createStringLiteral(verb.toUpperCase())
+              ),
+          bodyAssignment(),
+          returnsText
+            ? factory.createPropertyAssignment('responseHandler', factory.createStringLiteral('content-type'))
+            : undefined,
+          createObjectLiteralProperty(pickParams('cookie'), 'cookies'),
+          createObjectLiteralProperty(pickParams('header'), 'headers'),
+          createObjectLiteralProperty(pickParams('query'), 'params'),
+        ].filter(removeUndefined),
+        false
+      );
+
     return factory.createArrowFunction(
       undefined,
       undefined,
@@ -957,37 +1245,7 @@ export async function generateApi(
         : [],
       undefined,
       factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),
-      factory.createParenthesizedExpression(
-        factory.createObjectLiteralExpression(
-          [
-            factory.createPropertyAssignment(
-              factory.createIdentifier('url'),
-              generatePathExpression(path, pickParams('path'), rootObject, isFlatArg, encodePathParams)
-            ),
-            isQuery && verb.toUpperCase() === 'GET'
-              ? undefined
-              : factory.createPropertyAssignment(
-                  factory.createIdentifier('method'),
-                  factory.createStringLiteral(verb.toUpperCase())
-                ),
-            bodyParameter === undefined
-              ? undefined
-              : factory.createPropertyAssignment(
-                  factory.createIdentifier('body'),
-                  isFlatArg
-                    ? rootObject
-                    : factory.createPropertyAccessExpression(rootObject, factory.createIdentifier(bodyParameter.name))
-                ),
-            returnsText
-              ? factory.createPropertyAssignment('responseHandler', factory.createStringLiteral('content-type'))
-              : undefined,
-            createObjectLiteralProperty(pickParams('cookie'), 'cookies'),
-            createObjectLiteralProperty(pickParams('header'), 'headers'),
-            createObjectLiteralProperty(pickParams('query'), 'params'),
-          ].filter(removeUndefined),
-          false
-        )
-      )
+      factory.createParenthesizedExpression(requestObjectLiteral())
     );
   }
 

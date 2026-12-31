@@ -1,0 +1,179 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`multipart/form-data request bodies are converted to FormData 1`] = `
+"import { api } from "./fixtures/emptyApi";
+const createFormData = (
+  body: unknown,
+  contentTypes?: {
+    [key: string]: string[];
+  },
+) => {
+  if (body == null) return undefined;
+  if (
+    body instanceof globalThis.FormData ||
+    globalThis.Object.prototype.toString.call(body) === "[object FormData]"
+  ) {
+    return body;
+  }
+  const formData = new globalThis.FormData();
+  const isBlob = (part: unknown): part is globalThis.Blob =>
+    part instanceof globalThis.Blob ||
+    globalThis.Object.prototype.toString.call(part) === "[object Blob]" ||
+    globalThis.Object.prototype.toString.call(part) === "[object File]";
+  const mediaTypeOf = (type: string) =>
+    (type.split(";", 1)[0] ?? "").trim().toLowerCase();
+  const isJsonType = (type: string) => /[/+]json$/.test(mediaTypeOf(type));
+  const isBareTextPlain = (type: string) =>
+    type.trim().toLowerCase() === "text/plain";
+  const printableType = (type: string) => {
+    for (let index = 0; index < type.length; index += 1) {
+      const code = type.charCodeAt(index);
+      if (code < 32 || code > 126) {
+        throw new globalThis.TypeError(
+          "Cannot serialize multipart content type " +
+            type +
+            " because standard Blob cannot represent it",
+        );
+      }
+    }
+    return type;
+  };
+  const charsetOf = (type: string) => {
+    for (const parameter of type.split(";").slice(1)) {
+      const separator = parameter.indexOf("=");
+      if (separator < 0) continue;
+      if (parameter.slice(0, separator).trim().toLowerCase() !== "charset")
+        continue;
+      return parameter
+        .slice(separator + 1)
+        .trim()
+        .replace(/^"|"$/g, "")
+        .toLowerCase();
+    }
+  };
+  const textType = (text: string, type: string) => {
+    printableType(type);
+    const charset = charsetOf(type);
+    const isUtf8 =
+      charset === undefined || charset === "utf-8" || charset === "utf8";
+    const isAsciiCompatible =
+      charset === "us-ascii" ||
+      /^iso-8859-\\d+$/.test(charset ?? "") ||
+      /^windows-125\\d$/.test(charset ?? "");
+    if (!isUtf8 && (!isAsciiCompatible || /[^\\x00-\\x7F]/.test(text))) {
+      throw new globalThis.TypeError(
+        "Cannot serialize multipart text as " +
+          type +
+          " because standard Blob always encodes text as UTF-8",
+      );
+    }
+    return type;
+  };
+  const append = (key: string, value: unknown) => {
+    const listedTypes = contentTypes?.[key] ?? [];
+    const concreteTypes = listedTypes.filter((type) => {
+      const mediaType = mediaTypeOf(type);
+      return mediaType.length > 0 && !mediaType.includes("*");
+    });
+    const singleType = listedTypes.length === 1 ? concreteTypes[0] : undefined;
+    const scalarType = concreteTypes.some(isBareTextPlain)
+      ? undefined
+      : concreteTypes[0];
+    const objectType =
+      concreteTypes.find(isJsonType) ?? concreteTypes[0] ?? "application/json";
+    for (const item of globalThis.Array.isArray(value) ? value : [value]) {
+      if (item === undefined) continue;
+      if (isBlob(item)) {
+        if (
+          singleType !== undefined &&
+          item.type !== singleType.toLowerCase()
+        ) {
+          const name = (
+            item as {
+              name?: unknown;
+            }
+          ).name;
+          const encodedBlob = new globalThis.Blob([item], {
+            type: printableType(singleType),
+          });
+          if (typeof name === "string") {
+            formData.append(key, encodedBlob, name);
+          } else {
+            formData.append(key, encodedBlob);
+          }
+        } else {
+          formData.append(key, item);
+        }
+        continue;
+      }
+      if (
+        typeof item === "string" ||
+        typeof item === "number" ||
+        typeof item === "boolean"
+      ) {
+        if (scalarType !== undefined) {
+          const text = isJsonType(scalarType)
+            ? (globalThis.JSON.stringify(item) ?? "null")
+            : globalThis.String(item);
+          formData.append(
+            key,
+            new globalThis.Blob([text], { type: textType(text, scalarType) }),
+          );
+        } else {
+          formData.append(key, globalThis.String(item));
+        }
+        continue;
+      }
+      if (!isJsonType(objectType)) {
+        throw new globalThis.TypeError(
+          "Cannot serialize an object multipart part as " +
+            objectType +
+            "; only JSON object encodings are supported",
+        );
+      }
+      const json = globalThis.JSON.stringify(item) ?? "null";
+      formData.append(
+        key,
+        new globalThis.Blob([json], { type: textType(json, objectType) }),
+      );
+    }
+  };
+  for (const [key, value] of globalThis.Object.entries(
+    body as {
+      [key: string]: unknown;
+    },
+  )) {
+    append(key, value);
+  }
+  return formData;
+};
+const injectedRtkApi = api.injectEndpoints({
+  endpoints: (build) => ({
+    uploadAvatar: build.mutation<UploadAvatarApiResponse, UploadAvatarApiArg>({
+      query: (queryArg) => ({
+        url: \`/api/Avatar\`,
+        method: "POST",
+        body: createFormData(queryArg.body),
+      }),
+    }),
+  }),
+  overrideExisting: false,
+});
+export { injectedRtkApi as enhancedApi };
+export type UploadAvatarApiResponse = /** status 200 Success */ string;
+export type UploadAvatarApiArg = {
+  body: {
+    file: Blob;
+    caption?: string | undefined;
+    width?: number | undefined;
+    published?: boolean | undefined;
+    tags?: string[] | undefined;
+    meta?:
+      | {
+          author?: string | undefined;
+        }
+      | undefined;
+  };
+};
+"
+`;
