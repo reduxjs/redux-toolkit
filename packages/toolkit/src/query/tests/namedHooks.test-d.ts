@@ -28,19 +28,29 @@ type IQ = InfiniteQueryDefinition<number, number, Base, never, string, 'api'>
 describe('named hook keys', () => {
   test('one hook name per endpoint kind', () => {
     expectTypeOf<NamedHookKeysFor<{ a: Q; b: M; c: IQ }>>().toEqualTypeOf<
-      'useAQuery' | 'useLazyAQuery' | 'useBMutation' | 'useCInfiniteQuery'
+      | 'useAQuery'
+      | 'useLazyAQuery'
+      | 'useSuspenseAQuery'
+      | 'useBMutation'
+      | 'useCInfiniteQuery'
+      | 'useSuspenseCInfiniteQuery'
     >()
   })
 
   test('an endpoint typed as a union of definition kinds gets no named hook', () => {
     expectTypeOf<NamedHookKeysFor<{ a: Q | M; b: Q }>>().toEqualTypeOf<
-      'useBQuery' | 'useLazyBQuery'
+      'useBQuery' | 'useLazyBQuery' | 'useSuspenseBQuery'
     >()
   })
 
   test('an endpoint typed as any gets every named hook', () => {
     expectTypeOf<NamedHookKeysFor<{ a: any }>>().toEqualTypeOf<
-      'useAQuery' | 'useLazyAQuery' | 'useAMutation' | 'useAInfiniteQuery'
+      | 'useAQuery'
+      | 'useLazyAQuery'
+      | 'useSuspenseAQuery'
+      | 'useAMutation'
+      | 'useAInfiniteQuery'
+      | 'useSuspenseAInfiniteQuery'
     >()
   })
 
@@ -86,10 +96,13 @@ describe('named hook keys', () => {
     expectTypeOf<NamedHookKeys<typeof injected>>().toEqualTypeOf<
       | 'useGetAQuery'
       | 'useLazyGetAQuery'
+      | 'useSuspenseGetAQuery'
       | 'useSetAMutation'
       | 'useGetBQuery'
       | 'useLazyGetBQuery'
+      | 'useSuspenseGetBQuery'
       | 'useGetPagesInfiniteQuery'
+      | 'useSuspenseGetPagesInfiniteQuery'
     >()
     expectTypeOf<NamedHookKeys<typeof enhanced>>().toEqualTypeOf<
       NamedHookKeys<typeof injected>
@@ -110,6 +123,23 @@ describe('named hook keys', () => {
     expectTypeOf(injected.useGetPagesInfiniteQuery).toEqualTypeOf(
       injected.endpoints.getPages.useInfiniteQuery,
     )
+    expectTypeOf(injected.useSuspenseGetBQuery).not.toBeAny()
+    expectTypeOf(injected.useSuspenseGetPagesInfiniteQuery).not.toBeAny()
+    expectTypeOf(injected.useSuspenseGetBQuery).toEqualTypeOf(
+      injected.endpoints.getB.useSuspenseQuery,
+    )
+    // `toEqualTypeOf` on the whole overloaded infinite hook hits TS2589
+    // (excessively deep) on TS 5.6-5.8 and on TS nightly, so check assignability both ways instead.
+    const namedSuspenseInfinite: typeof injected.endpoints.getPages.useSuspenseInfiniteQuery =
+      injected.useSuspenseGetPagesInfiniteQuery
+    const endpointSuspenseInfinite: typeof injected.useSuspenseGetPagesInfiniteQuery =
+      injected.endpoints.getPages.useSuspenseInfiniteQuery
+    expectTypeOf(namedSuspenseInfinite).not.toBeAny()
+    expectTypeOf(endpointSuspenseInfinite).not.toBeAny()
+    expectTypeOf(
+      injected.useSuspenseGetPagesInfiniteQuery('a').data.pages,
+    ).toEqualTypeOf<number[][]>()
+    expectTypeOf(enhanced.useSuspenseGetAQuery(1).data).toEqualTypeOf<number>()
     expectTypeOf(enhanced.useGetAQuery).toEqualTypeOf(
       enhanced.endpoints.getA.useQuery,
     )

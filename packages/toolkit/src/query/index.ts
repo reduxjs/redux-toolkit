@@ -14,7 +14,7 @@ export type {
   SubscriptionOptions,
 } from './core/apiState'
 export { QueryStatus } from './core/apiState'
-export type { Api, ApiContext, Module } from './apiTypes'
+export type { Api, ApiContext, ApiLike, Module } from './apiTypes'
 
 export type {
   BaseQueryApi,
@@ -55,6 +55,16 @@ export type {
   SchemaFailureInfo,
   SchemaType,
 } from './endpointDefinitions'
+export type {
+  DehydratedState,
+  DehydratedStateFromApi,
+  DehydratedQueryEntry,
+  DehydratedQueryResult,
+  DehydrateCandidate,
+  DehydrateOptions,
+  HydrateOptions,
+} from './core/buildHydration'
+export { dehydrate, hydrate } from './core/buildHydration'
 export { fetchBaseQuery } from './fetchBaseQuery'
 export type {
   FetchBaseQueryArgs,
@@ -107,6 +117,14 @@ export type {
   CoreModule,
   PrefetchOptions,
 } from './core/module'
+export type {
+  InfiniteQueryRef,
+  QueryRef,
+  StartInfiniteQueryOptions,
+  StartQueryOptions,
+  TypedInfiniteQueryRef,
+  TypedQueryRef,
+} from './core/queryRef'
 export { defaultSerializeQueryArgs } from './defaultSerializeQueryArgs'
 export type { SerializeQueryArgs } from './defaultSerializeQueryArgs'
 

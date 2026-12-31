@@ -52,14 +52,20 @@ The full list of hooks generated in the React-specific version of `createApi` is
   - [`useMutation`](#usemutation) (all mutations)
   - [`useInfiniteQuery`](#useinfinitequery) (only infinite queries)
   - [`useLazyQuery`](#uselazyquery) (all standard queries)
+  - [`useSuspenseQuery`](#usesuspensequery) (all standard queries)
+  - [`useSuspenseInfiniteQuery`](#usesuspenseinfinitequery) (only infinite queries)
 - Endpoint-specific, only generated on the endpoint object with a generic name:
   - [`useQueryState`](#usequerystate)
   - [`useQuerySubscription`](#usequerysubscription)
   - [`useLazyQuerySubscription`](#uselazyquerysubscription)
   - [`useInfiniteQueryState`](#useinfinitequerystate)
   - [`useInfiniteQuerySubscription`](#useinfinitequerysubscription)
+  - [`useStartQuery`](#usestartquery)
+  - [`useStartInfiniteQuery`](#usestartinfinitequery)
 - Endpoint-agnostic, generated on the `api` object:
   - [`usePrefetch`](#useprefetch)
+- Endpoint-agnostic, imported from `@reduxjs/toolkit/query/react`:
+  - [`useReadQuery`](#usereadquery)
 
 For the example above, the full set of generated hooks for the api would be like so:
 
@@ -70,11 +76,15 @@ api.endpoints.getPosts.useQueryState(arg, options)
 api.endpoints.getPosts.useQuerySubscription(arg, options)
 api.endpoints.getPosts.useLazyQuery(options)
 api.endpoints.getPosts.useLazyQuerySubscription(options)
+api.endpoints.getPosts.useSuspenseQuery(arg, options)
+api.endpoints.getPosts.useStartQuery(arg, options)
 
 /* hooks attached to the `getManyPosts` infinite query endpoint definition */
 api.endpoints.getManyPosts.useInfiniteQuery(arg, options)
 api.endpoints.getManyPosts.useInfiniteQueryState(arg, options)
 api.endpoints.getManyPosts.useInfiniteQuerySubscription(arg, options)
+api.endpoints.getManyPosts.useSuspenseInfiniteQuery(arg, options)
+api.endpoints.getManyPosts.useStartInfiniteQuery(arg, options)
 
 /* Hooks attached to the `updatePost` mutation endpoint definition */
 api.endpoints.updatePost.useMutation(options)
@@ -88,6 +98,10 @@ api.useLazyGetPostsQuery(arg, options)
 api.useUpdatePostMutation(arg, options)
 // same as api.endpoints.getManyPosts.useInfiniteQuery
 api.useGetManyPostsInfiniteQuery(arg, options)
+// same as api.endpoints.getPosts.useSuspenseQuery
+api.useSuspenseGetPostsQuery(arg, options)
+// same as api.endpoints.getManyPosts.useSuspenseInfiniteQuery
+api.useSuspenseGetManyPostsInfiniteQuery(arg, options)
 // Generic, used for any endpoint
 api.usePrefetch(endpointName, options)
 ```
@@ -692,6 +706,98 @@ type PrefetchCallback = (
 
 - **Returns**
   - A `prefetch` callback that when called, will initiate fetching the data for the provided endpoint. The callback returns the promise from [`api.util.prefetch`](./api-slice-utils.mdx#prefetch), which resolves once the request finishes and never rejects.
+
+## Suspense Hooks
+
+These hooks suspend while there is no data, or start requests for a component that does. See [Suspense](../../usage/suspense.mdx) for how to choose between them, how errors work, and how long data is kept.
+
+### `useSuspenseQuery`
+
+```ts title="Accessing a useSuspenseQuery hook" no-transpile
+const result = api.endpoints.getPosts.useSuspenseQuery(arg, options)
+// or
+const result = api.useSuspenseGetPostsQuery(arg, options)
+```
+
+A React hook that starts a request and reads its data in the same component. It suspends until there is data, and throws the error to the nearest error boundary if the request fails and there is no data. After that, it re-renders on refetches and cache updates like `useQuery`.
+
+#### `useSuspenseQuery` Signature
+
+```ts no-transpile
+type UseSuspenseQuery = (
+  arg: any | SkipToken,
+  options?: UseSuspenseQueryOptions,
+) => UseReadQueryResult
+
+type UseSuspenseQueryOptions = {
+  pollingInterval?: number | ((cacheEntry: QueryCacheEntry) => number)
+  skipPollingIfUnfocused?: boolean
+  refetchOnReconnect?: boolean | number
+  refetchOnFocus?: boolean | number
+  refetchOnMountOrArgChange?: boolean | number
+  // How long, in seconds, to keep the entry after its request settles if the
+  // component has not mounted yet. Defaults to 30.
+  retainFor?: number
+}
+```
+
+- **Parameters**
+  - `arg`: The query argument to be used in constructing the query itself, and as a cache key for the query. Pass [`skipToken`](#skiptoken) to skip the query. There is no `skip` option.
+  - `options`: A set of options that control the fetching behavior of the hook. `selectFromResult` is not supported.
+- **Returns**
+  - The same fields as [`useQuery`](#usequery), but `data` and `currentData` are always defined and `isLoading` is always `false`. If the arg can be `skipToken`, the result can also be the uninitialized state, where `data` is `undefined`.
+
+### `useSuspenseInfiniteQuery`
+
+```ts title="Accessing a useSuspenseInfiniteQuery hook" no-transpile
+const result = api.endpoints.getManyPosts.useSuspenseInfiniteQuery(arg, options)
+// or
+const result = api.useSuspenseGetManyPostsInfiniteQuery(arg, options)
+```
+
+The infinite query version of `useSuspenseQuery`. It also accepts the `initialPageParam` and `refetchCachedPages` options, and returns `fetchNextPage`, `fetchPreviousPage`, and the page status fields from [`useInfiniteQuery`](#useinfinitequery). Only the first page suspends.
+
+### `useStartQuery`
+
+```ts title="Accessing a useStartQuery hook" no-transpile
+const [queryRef, { refetch }] = api.endpoints.getPosts.useStartQuery(
+  arg,
+  options,
+)
+```
+
+A React hook that starts a request and subscribes to its cache entry without reading the data. Call it above a `<Suspense>` boundary, and pass the query ref to a component below the boundary that calls [`useReadQuery`](#usereadquery). The component that calls `useStartQuery` does not suspend, and does not re-render when the data arrives.
+
+- **Parameters**
+  - `arg`: The query argument, or [`skipToken`](#skiptoken) to skip the query.
+  - `options`: The same options as [`useSuspenseQuery`](#usesuspensequery).
+- **Returns**: A tuple containing:
+  - `queryRef`: An opaque `QueryRef` that points to the cache entry. It stays the same object until the arg or `retainFor` changes. It is `undefined` if the arg is `skipToken`.
+  - An object with a `refetch` function
+
+### `useStartInfiniteQuery`
+
+```ts title="Accessing a useStartInfiniteQuery hook" no-transpile
+const [queryRef, { refetch, fetchNextPage, fetchPreviousPage }] =
+  api.endpoints.getManyPosts.useStartInfiniteQuery(arg, options)
+```
+
+The infinite query version of `useStartQuery`. It takes the same options as [`useSuspenseInfiniteQuery`](#usesuspenseinfinitequery), and returns an `InfiniteQueryRef`.
+
+### `useReadQuery`
+
+```ts title="Importing useReadQuery" no-transpile
+import { useReadQuery } from '@reduxjs/toolkit/query/react'
+
+const result = useReadQuery(queryRef)
+```
+
+A React hook that reads the cache entry a query ref points to. It is imported directly, not generated on the `api` object, and it works with refs from any endpoint. It suspends, throws errors, and re-renders the same way as [`useSuspenseQuery`](#usesuspensequery).
+
+- **Parameters**
+  - `queryRef`: A ref from `useStartQuery`, `useStartInfiniteQuery`, or [`startQuery`](./endpoints.mdx#startquery). To give one component a ref for a different endpoint, change its `key`.
+- **Returns**
+  - The same result as `useSuspenseQuery`, or as `useSuspenseInfiniteQuery` for an infinite query ref
 
 ## Implementation Hooks
 

@@ -31,6 +31,7 @@ import {
 import type { BuildMiddlewareInput, InternalHandlerBuilder } from './types'
 import { buildWindowEventHandler } from './windowEventHandling'
 import type { ApiEndpointQuery } from '../module'
+import { isResolveQueryRefApi } from '../queryRef'
 export type { ReferenceCacheCollection } from './cacheCollection'
 export type {
   MutationCacheLifecycleApi,
@@ -115,6 +116,10 @@ export function buildMiddleware<
       return (action) => {
         if (!isAction(action)) {
           return next(action)
+        }
+
+        if (isResolveQueryRefApi(action)) {
+          return action.payload === reducerPath ? api : next(action)
         }
 
         if (!initialized) {

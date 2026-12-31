@@ -1,0 +1,33 @@
+{
+  "name": "rtkq-scenario-shop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "api": "node api/server.ts",
+    "dev": "vite dev",
+    "build": "vite build",
+    "build:docs": "vite build --mode docs",
+    "start": "node .output/server/index.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@reduxjs/toolkit": "file:../../../.scenario-artifacts/reduxjs-toolkit-2.17.0.tgz",
+    "@tanstack/react-router": "^1.171.0",
+    "@tanstack/react-start": "^1.170.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-error-boundary": "^6.0.0",
+    "react-redux": "^9.3.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "nitro": "latest",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

@@ -19,6 +19,8 @@ There are a handful of situations that you may want to do this, but some very co
 3. User hovers over a next pagination button
 4. User navigates to a page and you know that some components down the tree will require said data. This way, you can prevent fetching waterfalls.
 
+If you are loading data for a specific component that will suspend on it, consider a [query ref](./suspense.mdx#query-refs-vs-prefetching) instead.
+
 ## Prefetching vs Subscriptions
 
 Prefetching is designed as a "fire and forget" operation that loads data into the cache without creating an ongoing subscription. This means:

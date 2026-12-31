@@ -1,0 +1,3 @@
+minimumReleaseAgeExclude:
+  - '@vitejs/plugin-react@6.4.0'
+  - immer@11.2.26

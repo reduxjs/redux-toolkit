@@ -66,6 +66,7 @@ import type { StoreRuntime } from './buildMiddleware/runtime'
 import { findRunningRequest } from './buildMiddleware/runtime'
 import type { AllSelectors } from './buildSelectors'
 import type { ApiEndpointQuery, PrefetchOptions } from './module'
+import { reuseRequestSymbol } from './queryRef'
 import {
   createAsyncThunk,
   isAllOf,
@@ -227,7 +228,7 @@ function defaultTransformResponse(baseQueryReturnValue: unknown) {
   return baseQueryReturnValue
 }
 
-function isThenable<T>(value: MaybePromise<T>): value is PromiseLike<T> {
+export function isThenable<T>(value: MaybePromise<T>): value is PromiseLike<T> {
   if (!value || (typeof value !== 'object' && typeof value !== 'function')) {
     return false
   }
@@ -671,6 +672,9 @@ export function buildThunks<
 
     const isQuery = arg.type === ENDPOINT_QUERY
     const forceQueryFn = isQuery ? arg[forceQueryFnSymbol] : undefined
+    // Hydrated values were validated by `hydrate` and are already final,
+    // so the request schemas don't run on them here.
+    const isHydrate = isQuery && arg.startReason === 'hydrate'
     let requestQueryArg: unknown = arg.originalArgs
 
     try {
@@ -732,7 +736,11 @@ export function buildThunks<
         const { extraOptions, argSchema, rawResponseSchema, responseSchema } =
           endpointDefinition
 
-        if (argSchema && !shouldSkip(skipSchemaValidation, 'arg')) {
+        if (
+          argSchema &&
+          !isHydrate &&
+          !shouldSkip(skipSchemaValidation, 'arg')
+        ) {
           finalQueryArg = await parseWithSchema(
             argSchema,
             finalQueryArg,
@@ -808,6 +816,7 @@ export function buildThunks<
 
         if (
           rawResponseSchema &&
+          !isHydrate &&
           !shouldSkip(skipSchemaValidation, 'rawResponse')
         ) {
           data = await parseWithSchema(
@@ -824,7 +833,11 @@ export function buildThunks<
           finalQueryArg,
         )
 
-        if (responseSchema && !shouldSkip(skipSchemaValidation, 'response')) {
+        if (
+          responseSchema &&
+          !isHydrate &&
+          !shouldSkip(skipSchemaValidation, 'response')
+        ) {
           transformedResponse = await parseWithSchema(
             responseSchema,
             transformedResponse,
@@ -973,6 +986,7 @@ export function buildThunks<
         try {
           if (
             rawErrorResponseSchema &&
+            !isHydrate &&
             !shouldSkip(skipSchemaValidation, 'rawErrorResponse')
           ) {
             value = await parseWithSchema(
@@ -997,6 +1011,7 @@ export function buildThunks<
           )
           if (
             errorResponseSchema &&
+            !isHydrate &&
             !shouldSkip(skipSchemaValidation, 'errorResponse')
           ) {
             transformedErrorResponse = await parseWithSchema(
@@ -1114,6 +1129,18 @@ In the case of an unhandled error, no tags will be "provided" or "invalidated".`
         // In order for `upsertQueryData` to successfully run while an existing request is in flight,
         /// we have to check for that first, otherwise `queryThunk` will bail out and not run at all.
         if (isUpsertQuery(queryThunkArg)) {
+          // A hydrated entry never replaces a request this client started
+          if (queryThunkArg.startReason === 'hydrate') {
+            const runtime = getRuntimeForState(getState)
+            return !(
+              runtime &&
+              findRunningRequest(
+                runtime,
+                queryThunkArg.queryCacheKey,
+                requestState,
+              )
+            )
+          }
           return true
         }
 
@@ -1149,6 +1176,11 @@ In the case of an unhandled error, no tags will be "provided" or "invalidated".`
         // request came from restored state, so it fetches
         if (requestState?.status === 'pending') {
           return !!runtime
+        }
+
+        const reusedRequestId = queryThunkArg[reuseRequestSymbol]
+        if (reusedRequestId && requestState?.requestId === reusedRequestId) {
+          return false
         }
 
         // A page fetch past the first or last page has nothing to request,

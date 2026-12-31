@@ -18,6 +18,7 @@ type EndpointLogic = {
   initiate: InitiateRequestThunk
   select: CreateCacheSelectorFactory
   getRunningQuery: GetRunningQuery // queries and infinite queries only
+  startQuery: StartQuery // queries and infinite queries only
   matchPending: Matcher<PendingAction>
   matchFulfilled: Matcher<FulfilledAction>
   matchRejected: Matcher<RejectedAction>
@@ -191,6 +192,37 @@ const running = dispatch(api.endpoints.getPost.getRunningQuery(id))
 if (running) {
   const { data } = await running
 }
+```
+
+## `startQuery`
+
+#### Signature
+
+```ts no-transpile
+type StartQuery = (
+  arg: any,
+  options?: StartQueryOptions,
+) => ThunkAction<QueryRef | InfiniteQueryRef, any, any, UnknownAction>
+
+type StartQueryOptions = {
+  // How long, in seconds, to keep the entry after its request settles
+  // if nothing subscribes to it. Defaults to 30.
+  retainFor?: number
+  // Infinite queries only
+  initialPageParam?: PageParam
+}
+```
+
+#### Description
+
+A thunk action creator for query and infinite query endpoints. Dispatching it starts the request for `arg`, unless the entry already has data or a running request, and returns a query ref. Pass the ref to [`useReadQuery`](./hooks.mdx#usereadquery) in a component below a `<Suspense>` boundary.
+
+It does not add a subscription. `retainFor` keeps the entry until a component reads it. See [Suspense](../../usage/suspense.mdx#starting-a-query-outside-react) for details.
+
+#### Example
+
+```ts no-transpile
+const postRef = dispatch(api.endpoints.getPost.startQuery(id))
 ```
 
 ## `select`
