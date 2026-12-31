@@ -5,6 +5,7 @@ import type {
   EndpointDefinitions,
   Module,
 } from '@reduxjs/toolkit/query'
+import { immerAdapterWithPatches } from '@reduxjs/toolkit'
 import { buildCreateApi, coreModule } from '@reduxjs/toolkit/query'
 
 export const customModuleName = Symbol('customModule')
@@ -48,4 +49,7 @@ export const myModule = (): Module<CustomModule> => ({
   },
 })
 
-export const myCreateApi = buildCreateApi(coreModule(), myModule())
+export const myCreateApi = buildCreateApi(
+  coreModule({ immutability: immerAdapterWithPatches }),
+  myModule(),
+)

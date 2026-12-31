@@ -3,8 +3,7 @@ import type {
   SubscriptionInternalState,
   SubscriptionOptions,
 } from '../apiState'
-import type { Action } from '@reduxjs/toolkit'
-import type { Patch } from 'immer'
+import type { Action, Patch } from '@reduxjs/toolkit'
 import { ensureRecord, getPollsView } from './runtime'
 
 const warnedProbeApis = new WeakSet<object>()

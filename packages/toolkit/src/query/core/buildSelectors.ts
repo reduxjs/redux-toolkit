@@ -13,7 +13,7 @@ import type {
   TagTypesFrom,
 } from '../endpointDefinitions'
 import { expandTagDescription } from '../endpointDefinitions'
-import { filterMap, isNotNullish, noop } from '../utils'
+import { filterMap, isNotNullish } from '../utils'
 import type {
   InfiniteData,
   InfiniteQueryConfigOptions,
@@ -31,7 +31,6 @@ import type {
 import { STATUS_UNINITIALIZED, getRequestStatusFlags } from './apiState'
 import { getMutationCacheKey } from './buildSlice'
 import type { createSelector as _createSelector } from './rtkImports'
-import { createNextState } from './rtkImports'
 import {
   type AllQueryKeys,
   getNextPageParam,
@@ -134,19 +133,10 @@ export type MutationResultSelectorResult<
   Definition extends MutationDefinition<any, any, any, any>,
 > = WithRequestStatusFlags<MutationSubState<Definition>>
 
-const initialSubState: QuerySubState<any> = {
+const defaultQuerySubState: QuerySubState<any> = /* @__PURE__ */ Object.freeze({
   status: STATUS_UNINITIALIZED,
-}
-
-// abuse immer to freeze default states
-const defaultQuerySubState = /* @__PURE__ */ createNextState(
-  initialSubState,
-  noop,
-)
-const defaultMutationSubState = /* @__PURE__ */ createNextState(
-  initialSubState as MutationSubState<any>,
-  noop,
-)
+})
+const defaultMutationSubState = defaultQuerySubState as MutationSubState<any>
 
 export type AllSelectors = ReturnType<typeof buildSelectors>
 

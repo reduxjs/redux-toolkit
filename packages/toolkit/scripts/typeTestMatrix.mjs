@@ -1,7 +1,7 @@
 // Runs the type tests with several TypeScript versions, one after another. Used
 // by the `test-types` CI job:
 //
-//   node scripts/typeTestMatrix.mjs --ts 5.6,6.0
+//   node scripts/typeTestMatrix.mjs --ts 6.0,7.0
 //
 // The versions come from `.github/ts-matrix`, which must be installed first.
 // Every version runs even after a failure. Exits non-zero if any failed.
@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util'
 const { values } = parseArgs({ options: { ts: { type: 'string' } } })
 
 if (!values.ts) {
-  console.error('Required: --ts <5.6,6.0>')
+  console.error('Required: --ts <6.0,7.0>')
   process.exit(1)
 }
 
@@ -29,15 +29,10 @@ for (const ts of values.ts.split(',')) {
       { cwd: packageRoot, stdio: 'inherit' },
     ).status === 0
 
-  // TS 5.x rejects this value.
-  const deprecations = ts.startsWith('5.')
-    ? []
-    : ['--ignoreDeprecations', '6.0']
-
   console.log(`::group::Type tests with TS ${ts}`)
   const passed =
     run('--version') &&
-    run('-p', 'tsconfig.test.json', '--noEmit', ...deprecations)
+    run('-p', 'tsconfig.test.json', '--noEmit', '--ignoreDeprecations', '6.0')
   console.log('::endgroup::')
 
   if (!passed) {

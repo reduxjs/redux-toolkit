@@ -1,7 +1,7 @@
 // Checks that the packed RTK build emits portable declarations, for each example
 // and TypeScript version. Used by the `test-type-portability` CI job:
 //
-//   node check-all.mjs --tarball <package.tgz> --examples a,b --ts 5.6,6.0
+//   node check-all.mjs --tarball <package.tgz> --examples a,b --ts 6.0,7.0
 //
 // The TypeScript versions come from `.github/ts-matrix`, which must be installed
 // first. Every combination runs even after a failure. Exits non-zero if any failed.
@@ -19,7 +19,7 @@ const { values } = parseArgs({
 })
 
 if (!values.tarball || !values.examples || !values.ts) {
-  console.error('Required: --tarball <path> --examples <a,b> --ts <5.6,6.0>')
+  console.error('Required: --tarball <path> --examples <a,b> --ts <6.0,7.0>')
   process.exit(1)
 }
 
@@ -59,8 +59,6 @@ const tsMatrix = join(
   import.meta.dirname,
   '../../.github/ts-matrix/node_modules',
 )
-const node10Flags =
-  '--moduleResolution Node10 --preserveSymLinks --verbatimModuleSyntax false'
 
 const failures = []
 
@@ -109,34 +107,15 @@ for (const example of examples) {
 
       // Every version has a binary named `tsc`, so each one is run by path.
       const tsc = `node "${join(tsMatrix, `ts${ts}`, 'bin/tsc')}"`
-      const emit = (name, flags = '') => {
-        rmSync(join(cwd, 'dist'), { recursive: true, force: true })
-        return step(name, `${tsc} -p tsconfig.json ${flags}`.trim())
-      }
 
       run(`${tsc} --version`)
 
-      if (emit(`${label}: tsconfig moduleResolution`)) {
+      rmSync(join(cwd, 'dist'), { recursive: true, force: true })
+      if (step(`${label}: emit declarations`, `${tsc} -p tsconfig.json`)) {
         step(
           `${label}: emitted declarations do not reference Immer types`,
           'node ../check-no-immer-types.mjs dist',
         )
-      }
-
-      if (!ts.startsWith('5.')) {
-        continue
-      }
-
-      emit(`${label}: Node10`, `--module CommonJS ${node10Flags}`)
-
-      if (example !== 'nodenext-cjs') {
-        const manifest = readFileSync(manifestPath, 'utf8')
-        editManifest((manifest) => {
-          manifest.type = 'module'
-        })
-        emit(`${label}: Node10, type module`, `--module ESNext ${node10Flags}`)
-        // The next TypeScript version must start from the original module type.
-        writeFileSync(manifestPath, manifest)
       }
     }
   } finally {

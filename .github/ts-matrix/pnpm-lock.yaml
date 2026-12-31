@@ -8,12 +8,6 @@ importers:
 
   .:
     dependencies:
-      ts5.6:
-        specifier: npm:typescript@~5.6.3
-        version: typescript@5.6.3
-      ts5.9:
-        specifier: npm:typescript@~5.9.3
-        version: typescript@5.9.3
       ts6.0:
         specifier: npm:typescript@~6.0.3
         version: typescript@6.0.3
@@ -272,16 +266,6 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  typescript@5.6.3:
-    resolution: {integrity: sha512-hjcS1mhfuyi4WW8IWtjP7brDrG2cuDZukyrYrSauoXGNgx0S7zceP07adYkJycEr56BOUTNPzbInooiN3fn1qw==}
-    engines: {node: '>=14.17'}
-    hasBin: true
-
-  typescript@5.9.3:
-    resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
-    engines: {node: '>=14.17'}
-    hasBin: true
-
   typescript@6.0.3:
     resolution: {integrity: sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==}
     engines: {node: '>=14.17'}
@@ -421,10 +405,6 @@ snapshots:
 
   '@typescript/typescript-win32-x64@7.1.2':
     optional: true
-
-  typescript@5.6.3: {}
-
-  typescript@5.9.3: {}
 
   typescript@6.0.3: {}
 

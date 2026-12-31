@@ -95,9 +95,9 @@ The package includes a precompiled browser ESM build that can be loaded from a `
     "imports": {
       "@reduxjs/toolkit": "https://unpkg.com/@reduxjs/toolkit@2.12.0/dist/redux-toolkit.browser.mjs",
       "immer": "https://unpkg.com/immer@11.1.16/dist/immer.production.mjs",
-      "redux": "https://unpkg.com/redux@5.0.1/dist/redux.mjs",
+      "redux": "https://unpkg.com/redux@5.0.1/dist/redux.browser.mjs",
       "redux-thunk": "https://unpkg.com/redux-thunk@3.1.0/dist/redux-thunk.mjs",
-      "reselect": "https://unpkg.com/reselect@5.2.0/dist/reselect.mjs"
+      "reselect": "https://unpkg.com/reselect@5.2.0/dist/reselect.browser.mjs"
     }
   }
 </script>
@@ -122,6 +122,8 @@ The package includes a precompiled browser ESM build that can be loaded from a `
   console.log(store.getState())
 </script>
 ```
+
+Use the full path to the `.browser.mjs` file in the URL. A short URL like `https://unpkg.com/@reduxjs/toolkit` serves the default build, which expects a bundler to replace `process.env.NODE_ENV`. The other entry points have browser builds too: `dist/react/redux-toolkit-react.browser.mjs`, `dist/query/rtk-query.browser.mjs`, and `dist/query/react/rtk-query-react.browser.mjs`.
 
 Pin the dependency versions to match your installed packages. If CDN URLs aren't an option (for example, in a browser extension), copy the files into your project and point the import map at those local paths instead.
 

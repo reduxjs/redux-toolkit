@@ -117,6 +117,7 @@ export interface ReactHooksModuleOptions {
    * @example
    *
    * ```ts
+   * import { immerAdapterWithPatches } from '@reduxjs/toolkit'
    * import {
    *   buildCreateApi,
    *   coreModule,
@@ -124,7 +125,7 @@ export interface ReactHooksModuleOptions {
    * } from '@reduxjs/toolkit/query/react'
    *
    * const createApi = buildCreateApi(
-   *   coreModule(),
+   *   coreModule({ immutability: immerAdapterWithPatches }),
    *   reactHooksModule({ unstable__sideEffectsInRender: true })
    * )
    * ```
@@ -143,7 +144,7 @@ export interface ReactHooksModuleOptions {
  * ```ts
  * const MyContext = React.createContext<ReactReduxContextValue | null>(null);
  * const customCreateApi = buildCreateApi(
- *   coreModule(),
+ *   coreModule({ immutability: immerAdapterWithPatches }),
  *   reactHooksModule({
  *     hooks: {
  *       useDispatch: createDispatchHook(MyContext),

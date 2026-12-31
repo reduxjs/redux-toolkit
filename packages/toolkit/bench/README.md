@@ -38,7 +38,7 @@ Results are written to `bench/results/<label>/`, which is gitignored. Absolute n
 
 `types/compare.mts` measures how much work TypeScript does to type-check a few generated RTK Query apps against one or more builds of the package. Use it to check whether a change to the public types makes them cheaper or more expensive.
 
-For each fixture and build, it writes a tsconfig whose `paths` point `@reduxjs/toolkit/*` at that build's `.d.ts` files, runs `tsc --extendedDiagnostics`, and prints the type count, the instantiation count, and the check time.
+For each fixture and build, it writes a tsconfig whose `paths` point `@reduxjs/toolkit/*` at that build's `.d.mts` (or, for 2.x builds, `.d.ts`) files, runs `tsc --extendedDiagnostics`, and prints the type count, the instantiation count, and the check time.
 
 ```sh
 cd packages/toolkit

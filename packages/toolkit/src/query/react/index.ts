@@ -1,6 +1,9 @@
 // This must remain here so that the `mangleErrors.cjs` build script
 // does not have to import this into each source file it rewrites.
-import { formatProdErrorMessage } from '@reduxjs/toolkit'
+import {
+  formatProdErrorMessage,
+  immerAdapterWithPatches,
+} from '@reduxjs/toolkit'
 
 import type { CoreModule, CreateApi } from '@reduxjs/toolkit/query'
 import { buildCreateApi, coreModule } from './rtkqImports'
@@ -16,8 +19,8 @@ export { ApiProvider } from './ApiProvider'
 export type ReactApiModules = CoreModule | ReactHooksModule
 
 const createApi: CreateApi<ReactApiModules> = /* @__PURE__ */ buildCreateApi(
-  coreModule(),
-  reactHooksModule(),
+  /* @__PURE__ */ coreModule({ immutability: immerAdapterWithPatches }),
+  /* @__PURE__ */ reactHooksModule(),
 )
 
 export type {

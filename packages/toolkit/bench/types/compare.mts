@@ -23,13 +23,19 @@ const outDir = join(pkgDir, 'node_modules/.cache/rtk-type-bench')
 const tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc')
 const runs = Number(values.runs)
 
+// 2.x builds emit `.d.ts` files; ESM-only builds emit `.d.mts`.
+const typesFile = (dist: string, base: string) =>
+  ['.d.mts', '.d.ts']
+    .map((ext) => join(dist, base + ext))
+    .find((file) => existsSync(file))
+
 const dists = (values.dist ?? ['current=dist']).map((spec) => {
   const eq = spec.indexOf('=')
   const name = eq === -1 ? spec : spec.slice(0, eq)
   const path = resolve(eq === -1 ? spec : spec.slice(eq + 1))
-  if (!existsSync(join(path, 'query/react/index.d.ts'))) {
+  if (!typesFile(path, 'query/react/index')) {
     throw new Error(
-      `${path} has no query/react/index.d.ts. Run \`pnpm build-only\` there first.`,
+      `${path} has no query/react/index.d.mts or .d.ts. Run \`pnpm build-only\` there first.`,
     )
   }
   return { name, path }
@@ -64,7 +70,7 @@ const median = (xs: number[]) => {
 }
 
 function measure(dir: string, roots: string[], dist: string, name: string) {
-  const entry = (file: string) => [relative(dir, join(dist, file))]
+  const entry = (base: string) => [relative(dir, typesFile(dist, base)!)]
   const config = join(dir, `tsconfig.${name}.json`)
   writeFileSync(
     config,
@@ -81,10 +87,10 @@ function measure(dir: string, roots: string[], dist: string, name: string) {
           skipLibCheck: true,
           noEmit: true,
           paths: {
-            '@reduxjs/toolkit': entry('index.d.ts'),
-            '@reduxjs/toolkit/query': entry('query/index.d.ts'),
-            '@reduxjs/toolkit/query/react': entry('query/react/index.d.ts'),
-            '@reduxjs/toolkit/react': entry('react/index.d.ts'),
+            '@reduxjs/toolkit': entry('index'),
+            '@reduxjs/toolkit/query': entry('query/index'),
+            '@reduxjs/toolkit/query/react': entry('query/react/index'),
+            '@reduxjs/toolkit/react': entry('react/index'),
           },
         },
         files: roots,

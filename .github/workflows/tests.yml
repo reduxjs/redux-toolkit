@@ -178,14 +178,13 @@ jobs:
       fail-fast: false
       matrix:
         node: ['24.x']
-        # Sparse matrix: All TS versions with bundler, boundary TS versions with nodenext
         group:
           - name: 'bundler'
             examples: 'bundler'
-            ts: '5.6,5.9,6.0,7.0,7.1'
+            ts: '6.0,7.0,7.1'
           - name: 'nodenext'
             examples: 'nodenext-cjs,nodenext-esm'
-            ts: '5.6,6.0,7.0,7.1'
+            ts: '6.0,7.0,7.1'
     steps:
       - name: Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,10 +228,10 @@ jobs:
       fail-fast: false
       matrix:
         # Each job runs every TS version in its list. The versions are defined in
-        # `.github/ts-matrix/package.json`. React 18 only runs the boundary versions.
+        # `.github/ts-matrix/package.json`.
         include:
           - node: '24.x'
-            ts: '5.6,5.9,6.0,7.0,7.1'
+            ts: '6.0,7.0,7.1'
             react:
               {
                 version: '^19',
@@ -246,7 +245,7 @@ jobs:
           # `query/react/buildHooks.ts` needs. Keep these in step with the
           # `test-dist` matrix.
           - node: '24.x'
-            ts: '5.6,6.0,7.0,7.1'
+            ts: '6.0,7.0,7.1'
             react:
               {
                 version: '^18',
@@ -450,4 +449,7 @@ jobs:
       # `pnpm <binary>` has no `node_modules/.bin` fallback the way `yarn <binary>`
       # does, so local binaries need `pnpm exec`.
       - name: Run are-the-types-wrong
-        run: pnpm exec attw ./package.tgz --format table
+        run: pnpm exec attw ./package.tgz --profile esm-only --format table
+
+      - name: Run publint
+        run: pnpm exec publint ./package.tgz --strict
