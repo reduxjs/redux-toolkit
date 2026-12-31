@@ -3,8 +3,6 @@
   "private": true,
   "description": "TypeScript versions that CI tests RTK's types against",
   "dependencies": {
-    "ts5.6": "npm:typescript@~5.6.3",
-    "ts5.9": "npm:typescript@~5.9.3",
     "ts6.0": "npm:typescript@~6.0.3",
     "ts7.0": "npm:typescript@~7.0.2",
     "ts7.1": "npm:typescript@~7.1.2"
