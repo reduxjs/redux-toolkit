@@ -6,6 +6,8 @@ Note that unlike the `createReducerBuilder` and `createSliceBuilder` transforms 
 
 Should work with both JS and TS files.
 
+A slice is left as it is if one of its `reducers` can not be converted, for example a spread (`...sharedReducers`), or if they use `await`, `yield` or a variable called `create`, which would mean something else inside the callback. Convert those by hand.
+
 ## Usage
 
 ```

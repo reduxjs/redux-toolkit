@@ -57,7 +57,7 @@ const todoSlice = createSlice({
       }
     );
 
-    builder.addCase(todoAdded, todoAdapter.addOne);
+    builder.addCase("todoAdded", todoAdapter.addOne);
 
     builder.addCase(todoAdded1a, (state: TodoSliceState, action: PayloadAction<string>) => {
       // stuff
@@ -83,12 +83,12 @@ const todoSlice = createSlice({
       // stuff
     });
 
-    builder.addCase(todoAdded1f, (state: TodoSliceState, action: PayloadAction<string>) => {
+    builder.addCase("todoAdded1f", (state: TodoSliceState, action: PayloadAction<string>) => {
       //stuff
     });
 
     builder.addCase(todoAdded1g, addOne);
-    builder.addCase(todoAdded1h, todoAdapter.addOne);
+    builder.addCase("todoAdded1h", todoAdapter.addOne);
   }
 })
 

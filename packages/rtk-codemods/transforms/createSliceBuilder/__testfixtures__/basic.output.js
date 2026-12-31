@@ -34,7 +34,7 @@ const todoSlice = createSlice({
             // stuff
         });
 
-        builder.addCase(todoAdded, todoAdapter.addOne);
+        builder.addCase("todoAdded", todoAdapter.addOne);
 
         builder.addCase(todoAdded1a, (state, action) => {
             // stuff
@@ -54,12 +54,12 @@ const todoSlice = createSlice({
             // stuff
         });
 
-        builder.addCase(todoAdded1f, (state, action) => {
+        builder.addCase("todoAdded1f", (state, action) => {
             //stuff
         });
 
         builder.addCase(todoAdded1g, addOne);
-        builder.addCase(todoAdded1h, todoAdapter.addOne);
+        builder.addCase("todoAdded1h", todoAdapter.addOne);
     }
 });
 

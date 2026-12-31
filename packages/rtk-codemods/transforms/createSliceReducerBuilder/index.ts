@@ -20,6 +20,28 @@ function creatorCall(j: JSCodeshift, ...rest: CreatorCallRestArguments) {
   )
 }
 
+// Moving the object into a callback changes what these mean: a name that the
+// callback's `create` parameter shadows, and `await` or `yield`
+function dependsOnScope(j: JSCodeshift, defNode: ObjectExpression) {
+  const root = j(defNode)
+  const isShadowed = root
+    .find(j.Identifier, { name: 'create' })
+    .some(({ name, parent }) => {
+      const isPropertyName =
+        (name === 'key' || name === 'property') && !parent.node.computed
+      return !isPropertyName
+    })
+  return (
+    isShadowed ||
+    root.find(j.AwaitExpression).size() > 0 ||
+    root.find(j.YieldExpression).size() > 0
+  )
+}
+
+/**
+ * Returns `undefined` if any reducer can not be converted, so that the slice is
+ * left as it is instead of losing that reducer.
+ */
 export function reducerPropsToBuilderExpression(
   j: JSCodeshift,
   defNode: ObjectExpression
@@ -51,6 +73,7 @@ export function reducerPropsToBuilderExpression(
                 case 'ObjectMethod': {
                   const { key, params, body } = objProp
                   if (
+                    !objProp.computed &&
                     key.type === 'Identifier' &&
                     (key.name === 'reducer' || key.name === 'prepare')
                   ) {
@@ -58,8 +81,9 @@ export function reducerPropsToBuilderExpression(
                       params,
                       body
                     )
+                    break
                   }
-                  break
+                  return undefined
                 }
                 case 'ObjectProperty': {
                   const { key, value } = objProp
@@ -77,14 +101,18 @@ export function reducerPropsToBuilderExpression(
                   }
 
                   if (
+                    !objProp.computed &&
                     key.type === 'Identifier' &&
                     (key.name === 'reducer' || key.name === 'prepare') &&
                     finalExpression
                   ) {
                     preparedReducerParams[key.name] = finalExpression
+                    break
                   }
-                  break
+                  return undefined
                 }
+                default:
+                  return undefined
               }
             }
 
@@ -123,7 +151,10 @@ export function reducerPropsToBuilderExpression(
       }
     }
     if (!finalProp) {
-      continue
+      return undefined
+    }
+    if ('computed' in property) {
+      finalProp.computed = property.computed
     }
     returnedObject.properties.push(finalProp)
   }
@@ -151,30 +182,33 @@ const transform: Transform = (file, api) => {
           p.type === 'ObjectProperty' &&
           p.key.type === 'Identifier' &&
           p.key.name === 'reducers' &&
-          p.value.type === 'ObjectExpression'
+          p.value.type === 'ObjectExpression' &&
+          !dependsOnScope(j, p.value)
       )
     })
     .forEach((path) => {
       const createSliceArgsObject = path.node.arguments[0] as ObjectExpression
+      const properties: ObjectExpression['properties'] = []
+      for (const p of createSliceArgsObject.properties) {
+        if (
+          p.type === 'ObjectProperty' &&
+          p.key.type === 'Identifier' &&
+          p.key.name === 'reducers' &&
+          p.value.type === 'ObjectExpression'
+        ) {
+          const expressionStatement = reducerPropsToBuilderExpression(
+            j,
+            p.value
+          )
+          if (!expressionStatement) return
+          properties.push(j.objectProperty(p.key, expressionStatement))
+        } else {
+          properties.push(p)
+        }
+      }
       j(path).replaceWith(
         j.callExpression(j.identifier('createSlice'), [
-          j.objectExpression(
-            createSliceArgsObject.properties.map((p) => {
-              if (
-                p.type === 'ObjectProperty' &&
-                p.key.type === 'Identifier' &&
-                p.key.name === 'reducers' &&
-                p.value.type === 'ObjectExpression'
-              ) {
-                const expressionStatement = reducerPropsToBuilderExpression(
-                  j,
-                  p.value
-                )
-                return j.objectProperty(p.key, expressionStatement)
-              }
-              return p
-            })
-          )
+          j.objectExpression(properties)
         ])
       )
     })
