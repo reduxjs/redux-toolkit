@@ -1,4 +1,4 @@
-import { accountsApi } from '../src/services/accountsApi'
+import { dehydrate, hydrate } from '@reduxjs/toolkit/query'
 import {
   HOURS,
   api,
@@ -14,8 +14,8 @@ import {
 } from './helpers'
 
 test('the installed RTK has the hydration functions', () => {
-  expect(typeof accountsApi.util.hydrate).toBe('function')
-  expect(typeof accountsApi.util.dehydrate).toBe('function')
+  expect(typeof hydrate).toBe('function')
+  expect(typeof dehydrate).toBe('function')
 })
 
 test.describe('station list', () => {

@@ -1,4 +1,5 @@
 import type { GetServerSideProps } from 'next'
+import { dehydrate } from '@reduxjs/toolkit/query'
 import {
   cases,
   experimentsApi,
@@ -15,7 +16,7 @@ export const getServerSideProps: GetServerSideProps = async ({
   if (!run) return { notFound: true }
   const store = makeExperimentStore()
   await run(store)
-  const payload = store.dispatch(experimentsApi.util.dehydrate())
+  const payload = store.dispatch(dehydrate(experimentsApi))
   if (!('omit' in query)) return { props: { payload } }
   const queries = payload.queries.map(({ originalArgs, ...entry }) =>
     originalArgs === undefined ? entry : { ...entry, originalArgs },

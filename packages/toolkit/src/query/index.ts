@@ -14,7 +14,7 @@ export type {
   SubscriptionOptions,
 } from './core/apiState'
 export { QueryStatus } from './core/apiState'
-export type { Api, ApiContext, Module } from './apiTypes'
+export type { Api, ApiContext, ApiLike, Module } from './apiTypes'
 
 export type {
   BaseQueryApi,
@@ -64,6 +64,7 @@ export type {
   DehydrateOptions,
   HydrateOptions,
 } from './core/buildHydration'
+export { dehydrate, hydrate } from './core/buildHydration'
 export { fetchBaseQuery } from './fetchBaseQuery'
 export type {
   FetchBaseQueryArgs,

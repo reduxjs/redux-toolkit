@@ -1,5 +1,5 @@
 import { configureStore } from '@reduxjs/toolkit'
-import { createApi } from '@reduxjs/toolkit/query'
+import { createApi, dehydrate, hydrate } from '@reduxjs/toolkit/query'
 import * as v from 'valibot'
 
 type Note = { id: number; title: string }
@@ -40,7 +40,17 @@ export function setup({ schema = false, keepUnusedDataFor = 60 } = {}) {
     })
   const entry = (id = 1) => api.endpoints.getNote.select(id)(store.getState())
   const keys = () => Object.keys(store.getState().api.queries)
-  return { api, store, requests, network, inject, entry, keys }
+  return {
+    api,
+    store,
+    requests,
+    network,
+    inject,
+    entry,
+    keys,
+    dehydrate,
+    hydrate,
+  }
 }
 
 declare global {

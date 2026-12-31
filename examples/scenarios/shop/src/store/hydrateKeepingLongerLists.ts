@@ -1,5 +1,8 @@
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
-import { QueryStatus } from '@reduxjs/toolkit/query'
+import {
+  QueryStatus,
+  hydrate,
+  type DehydratedStateFromApi,
+} from '@reduxjs/toolkit/query'
 import type { api as shopApi } from './api'
 
 type ShopApi = typeof shopApi
@@ -9,7 +12,7 @@ export const hydrateKeepingLongerLists = (
   api: ShopApi,
   payload: DehydratedStateFromApi<ShopApi>,
 ) =>
-  api.util.hydrate(payload, {
+  hydrate(api, payload, {
     shouldReplaceEntry(incoming, existing) {
       const incomingTime =
         (incoming.status === 'fulfilled'

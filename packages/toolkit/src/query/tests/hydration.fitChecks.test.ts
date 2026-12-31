@@ -1,6 +1,11 @@
 import { configureStore } from '@reduxjs/toolkit'
 import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
-import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query'
+import {
+  createApi,
+  dehydrate,
+  fakeBaseQuery,
+  hydrate,
+} from '@reduxjs/toolkit/query'
 
 /**
  * End-to-end checks of the two server rendering setups hydration is meant to
@@ -76,7 +81,7 @@ describe('React Server Components seeding', () => {
   // The server half: data functions, not a store, produce promises that
   // cross the RSC boundary unresolved.
   type App = ReturnType<typeof createAppApi>
-  type Payload = Parameters<App['api']['util']['hydrate']>[0]
+  type Payload = DehydratedStateFromApi<App['api']>
 
   function serverRender(deferred: {
     resolveInbox?: (inbox: Inbox | undefined) => void
@@ -117,7 +122,7 @@ describe('React Server Components seeding', () => {
 
     // The client component calls hydrate during render; Strict Mode and
     // later renders call it again with the same payload.
-    const render = () => client.dispatch(api.util.hydrate(payload))
+    const render = () => client.dispatch(hydrate(api, payload))
     render()
     const afterFirstRender = client.getState()
     render()
@@ -150,7 +155,7 @@ describe('React Server Components seeding', () => {
     )
 
     const client = makeStore()
-    client.dispatch(api.util.hydrate(payload))
+    client.dispatch(hydrate(api, payload))
     expect(
       api.endpoints.getInbox.select({ folder: 'all' })(client.getState()),
     ).toMatchObject({
@@ -164,7 +169,7 @@ describe('React Server Components seeding', () => {
     const deferred: { resolveInbox?: (inbox: Inbox | undefined) => void } = {}
     const payload = serverRender(deferred)
     const client = makeStore()
-    client.dispatch(api.util.hydrate(payload))
+    client.dispatch(hydrate(api, payload))
 
     deferred.resolveInbox!(undefined)
     await tick()
@@ -203,7 +208,7 @@ describe('router dehydrate and hydrate hooks', () => {
     const original = router.options.dehydrate
     router.options.dehydrate = () => ({
       ...(original() as object),
-      rtkq: server.dispatch(api.util.dehydrate({ includePending: true })),
+      rtkq: server.dispatch(dehydrate(api, { includePending: true })),
     })
     const sent = transport(router.options.dehydrate()) as {
       routerState: string
@@ -217,7 +222,7 @@ describe('router dehydrate and hydrate hooks', () => {
 
     // Client
     const client = makeStore()
-    client.dispatch(api.util.hydrate(sent.rtkq))
+    client.dispatch(hydrate(api, sent.rtkq))
     expect(sent.routerState).toBe('original')
     expect(api.endpoints.getStatus.select()(client.getState()).data).toEqual({
       online: true,
@@ -237,10 +242,11 @@ describe('router dehydrate and hydrate hooks', () => {
       }),
     )
     client.dispatch(
-      api.util.hydrate(
+      hydrate(
+        api,
         transport(
           later.dispatch(
-            api.util.dehydrate({
+            dehydrate(api, {
               shouldDehydrateQuery: (entry) =>
                 entry.endpointName === 'getStatus',
             }),
@@ -263,12 +269,12 @@ describe('router dehydrate and hydrate hooks', () => {
     )
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const sent = transport(
-      server.dispatch(api.util.dehydrate({ includePending: true })),
+      server.dispatch(dehydrate(api, { includePending: true })),
     )
     server.dispatch(api.util.resetApiState())
 
     const client = makeStore()
-    client.dispatch(api.util.hydrate(sent))
+    client.dispatch(hydrate(api, sent))
     await tick()
     await tick()
     expect(client.getState().api.queries).toEqual({})

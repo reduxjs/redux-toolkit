@@ -37,7 +37,7 @@ fixing only one is not enough (`tests/payload-types.ts`, checked by `pnpm typech
 - `error: unknown` may not be serializable. It needs a serializable type.
 - `promise: PromiseLike<...>` is not recognized as a promise. It needs to be `Promise<...>`.
 
-With both changes the payload is accepted by `dehydrate`, and `api.util.hydrate` accepts it back,
+With both changes the payload is accepted by `dehydrate`, and `hydrate` accepts it back,
 with no cast. An adapter that assigns `router.options.dehydrate` on an `AnyRouter` needs no cast
 today, because that skips the check.
 

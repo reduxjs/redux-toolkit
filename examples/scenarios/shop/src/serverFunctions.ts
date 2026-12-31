@@ -1,4 +1,5 @@
 import { createServerFn } from '@tanstack/react-start'
+import { dehydrate } from '@reduxjs/toolkit/query'
 import { api } from './store/api'
 import { makeStore } from './store/store'
 
@@ -11,7 +12,7 @@ export const fetchFirstPage = createServerFn({ method: 'GET' })
     await dispatch(
       api.endpoints.getProducts.initiate(category, { subscribe: false }),
     )
-    return dispatch(api.util.dehydrate())
+    return dispatch(dehydrate(api))
   })
 
 export const startReviews = createServerFn({ method: 'GET' })
@@ -19,5 +20,5 @@ export const startReviews = createServerFn({ method: 'GET' })
   .handler(async ({ data: productId }): Promise<object> => {
     const { dispatch } = makeStore()
     dispatch(api.endpoints.getReviews.startQuery(productId))
-    return dispatch(api.util.dehydrate({ includePending: true }))
+    return dispatch(dehydrate(api, { includePending: true }))
   })

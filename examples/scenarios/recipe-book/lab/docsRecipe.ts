@@ -1,4 +1,5 @@
 import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { dehydrate, hydrate } from '@reduxjs/toolkit/query'
 import { api } from '../src/api'
 import type { AppStore } from '../src/store'
 
@@ -12,7 +13,7 @@ export function restoreCache(store: AppStore) {
     if (!saved) return
     const payload: DehydratedStateFromApi<typeof api> = JSON.parse(saved)
     store.dispatch(
-      api.util.hydrate(payload, {
+      hydrate(api, payload, {
         // Keep entries that no component has read yet for 10 minutes
         retainFor: 600,
         shouldHydrateQuery: (entry) =>
@@ -33,7 +34,7 @@ export function saveCacheOnChange(store: AppStore) {
     timer ??= setTimeout(() => {
       timer = undefined
       const payload = store.dispatch(
-        api.util.dehydrate({
+        dehydrate(api, {
           shouldDehydrateQuery: (entry) => entry.status === 'fulfilled',
         }),
       )

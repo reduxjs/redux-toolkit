@@ -8,7 +8,16 @@ import type {
   DehydrateOptions,
   HydrateOptions,
 } from '@reduxjs/toolkit/query'
-import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query'
+import {
+  createApi,
+  dehydrate,
+  fakeBaseQuery,
+  hydrate,
+} from '@reduxjs/toolkit/query'
+import {
+  createApi as createReactApi,
+  hydrate as hydrateFromReactEntry,
+} from '@reduxjs/toolkit/query/react'
 import { configureStore } from '@reduxjs/toolkit'
 
 describe('type tests', () => {
@@ -35,17 +44,51 @@ describe('type tests', () => {
   })
 
   type Definitions = DefinitionsFromApi<typeof api>
-  type Payload = Parameters<typeof api.util.hydrate>[0]
+  type Payload = DehydratedStateFromApi<typeof api>
   type Entry = Payload['queries'][number]
 
   test('dehydrate returns a payload typed for the api', () => {
-    const payload = store.dispatch(api.util.dehydrate())
+    const payload = store.dispatch(dehydrate(api))
 
     expectTypeOf(payload).toEqualTypeOf<DehydratedState<Definitions, 'api'>>()
     expectTypeOf(payload.version).toEqualTypeOf<1>()
     expectTypeOf(payload.reducerPath).toEqualTypeOf<'api'>()
 
-    store.dispatch(api.util.hydrate(payload))
+    store.dispatch(hydrate(api, payload))
+  })
+
+  test('types are inferred from React and injected apis', () => {
+    expectTypeOf(hydrateFromReactEntry).toEqualTypeOf<typeof hydrate>()
+
+    const reactApi = createReactApi({
+      reducerPath: 'reactApi',
+      baseQuery: fakeBaseQuery(),
+      endpoints: () => ({}),
+    }).injectEndpoints({
+      endpoints: (build) => ({
+        getPost: build.query<Post, number>({
+          queryFn: (id) => ({ data: { id, title: '' } }),
+        }),
+      }),
+    })
+    const payload = store.dispatch(dehydrate(reactApi))
+    expectTypeOf(payload).toEqualTypeOf<
+      DehydratedStateFromApi<typeof reactApi>
+    >()
+    expectTypeOf(payload.queries[0].endpointName).toEqualTypeOf<'getPost'>()
+
+    store.dispatch(hydrate(reactApi, payload))
+    // @ts-expect-error
+    store.dispatch(hydrate(api, payload))
+  })
+
+  test('objects that are not an api are rejected', () => {
+    // @ts-expect-error
+    dehydrate({ reducerPath: 'api' })
+    // @ts-expect-error
+    dehydrate(store)
+    // @ts-expect-error
+    dehydrate(api.endpoints)
   })
 
   test('entries are discriminated by endpoint and status', () => {
@@ -79,7 +122,7 @@ describe('type tests', () => {
 
   test('hydrate accepts hand-written payloads and checks them', () => {
     store.dispatch(
-      api.util.hydrate({
+      hydrate(api, {
         version: 1,
         reducerPath: 'api',
         queries: [
@@ -106,7 +149,7 @@ describe('type tests', () => {
     )
 
     store.dispatch(
-      api.util.hydrate({
+      hydrate(api, {
         version: 1,
         reducerPath: 'api',
         queries: [
@@ -122,7 +165,7 @@ describe('type tests', () => {
     )
 
     store.dispatch(
-      api.util.hydrate({
+      hydrate(api, {
         version: 1,
         reducerPath: 'api',
         queries: [
@@ -138,7 +181,7 @@ describe('type tests', () => {
     )
 
     store.dispatch(
-      api.util.hydrate({
+      hydrate(api, {
         version: 1,
         reducerPath: 'api',
         queries: [
@@ -155,12 +198,12 @@ describe('type tests', () => {
 
     store.dispatch(
       // @ts-expect-error
-      api.util.hydrate({ version: 1, reducerPath: 'other', queries: [] }),
+      hydrate(api, { version: 1, reducerPath: 'other', queries: [] }),
     )
 
     store.dispatch(
       // @ts-expect-error
-      api.util.hydrate({ version: 2, reducerPath: 'api', queries: [] }),
+      hydrate(api, { version: 2, reducerPath: 'api', queries: [] }),
     )
   })
 
@@ -186,24 +229,22 @@ describe('type tests', () => {
       },
       shouldDehydrateQuery: (entry) => entry.endpointName !== 'getCount',
     }
-    store.dispatch(api.util.dehydrate(dehydrateOptions))
+    store.dispatch(dehydrate(api, dehydrateOptions))
 
     const hydrateOptions: HydrateOptions = {
       runLifecycles: true,
       retainFor: 60,
       shouldHydrateQuery: (entry) => entry.status !== 'pending',
     }
-    store.dispatch(
-      api.util.hydrate(store.dispatch(api.util.dehydrate()), hydrateOptions),
-    )
+    store.dispatch(hydrate(api, store.dispatch(dehydrate(api)), hydrateOptions))
 
     // @ts-expect-error
-    store.dispatch(api.util.dehydrate({ includePending: 'yes' }))
+    store.dispatch(dehydrate(api, { includePending: 'yes' }))
   })
 
   test('callbacks passed inline get entries typed for the api', () => {
     store.dispatch(
-      api.util.dehydrate({
+      dehydrate(api, {
         redactError(error, entry) {
           expectTypeOf(entry.endpointName).toEqualTypeOf<
             'getPost' | 'getCount'
@@ -219,7 +260,7 @@ describe('type tests', () => {
       }),
     )
     store.dispatch(
-      api.util.hydrate(store.dispatch(api.util.dehydrate()), {
+      hydrate(api, store.dispatch(dehydrate(api)), {
         shouldHydrateQuery(entry) {
           if (
             entry.endpointName === 'getPost' &&
@@ -237,7 +278,7 @@ describe('type tests', () => {
     >().toEqualTypeOf<'getPost' | 'getCount'>()
     expectTypeOf<DehydrateCandidate['endpointName']>().toBeString()
     store.dispatch(
-      api.util.hydrate(store.dispatch(api.util.dehydrate()), {
+      hydrate(api, store.dispatch(dehydrate(api)), {
         // @ts-expect-error
         retainFor: '30',
       }),
@@ -246,7 +287,7 @@ describe('type tests', () => {
 
   test('options for entries the client already has', () => {
     store.dispatch(
-      api.util.hydrate(store.dispatch(api.util.dehydrate()), {
+      hydrate(api, store.dispatch(dehydrate(api)), {
         ignoreEarlierFetches: true,
         keepRequestState: true,
         shouldReplaceEntry(incoming, existing) {
@@ -264,18 +305,16 @@ describe('type tests', () => {
       shouldReplaceEntry: (incoming, existing) =>
         incoming.endpointName === existing.endpointName,
     }
-    store.dispatch(
-      api.util.hydrate(store.dispatch(api.util.dehydrate()), hydrateOptions),
-    )
+    store.dispatch(hydrate(api, store.dispatch(dehydrate(api)), hydrateOptions))
 
     store.dispatch(
-      api.util.hydrate(store.dispatch(api.util.dehydrate()), {
+      hydrate(api, store.dispatch(dehydrate(api)), {
         // @ts-expect-error
         ignoreEarlierFetches: 'yes',
       }),
     )
     store.dispatch(
-      api.util.hydrate(store.dispatch(api.util.dehydrate()), {
+      hydrate(api, store.dispatch(dehydrate(api)), {
         // @ts-expect-error
         shouldReplaceEntry: () => 'yes',
       }),

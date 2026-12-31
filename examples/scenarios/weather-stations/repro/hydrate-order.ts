@@ -3,7 +3,12 @@
  * Run with `pnpm --ignore-workspace repro`.
  */
 import { configureStore } from '@reduxjs/toolkit'
-import { createApi, fakeBaseQuery } from '@reduxjs/toolkit/query'
+import {
+  createApi,
+  dehydrate,
+  fakeBaseQuery,
+  hydrate,
+} from '@reduxjs/toolkit/query'
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -64,9 +69,10 @@ async function slowServerRead(compareStarts: boolean) {
     ]),
   )
   await slowRead
-  const payload = throughJson(onServer.dispatch(api.util.dehydrate()))
+  const payload = throughJson(onServer.dispatch(dehydrate(api)))
   browser.dispatch(
-    api.util.hydrate(
+    hydrate(
+      api,
       payload,
       compareStarts ? { shouldReplaceEntry: laterStart } : undefined,
     ),
@@ -90,9 +96,7 @@ async function editWithoutRefetch() {
       draft.push('gull-rock')
     }),
   )
-  browser.dispatch(
-    api.util.hydrate(throughJson(onServer.dispatch(api.util.dehydrate()))),
-  )
+  browser.dispatch(hydrate(api, throughJson(onServer.dispatch(dehydrate(api)))))
   return saved.select()(browser.getState()).data
 }
 
@@ -101,10 +105,10 @@ async function undefinedData() {
   const { api, makeStore } = setup()
   const onServer = makeStore()
   await onServer.dispatch(api.endpoints.nothing.initiate('a'))
-  const payload = onServer.dispatch(api.util.dehydrate())
+  const payload = onServer.dispatch(dehydrate(api))
   const status = (sent: typeof payload) => {
     const browser = makeStore()
-    browser.dispatch(api.util.hydrate(sent))
+    browser.dispatch(hydrate(api, sent))
     return api.endpoints.nothing.select('a')(browser.getState()).status
   }
   return { direct: status(payload), json: status(throughJson(payload)) }

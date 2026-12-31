@@ -48,5 +48,6 @@
   "46": "useReadQuery: the API for endpoint \"\" was not created with the React hooks module",
   "47": "useReadQuery received a ref for endpoint \"\" after reading a different endpoint. Give the reader a key that changes with the endpoint.",
   "48": "useReadQuery: no API with reducerPath \"\" was created with the React hooks module",
-  "49": "useReadQuery: APIs with reducerPath \"\" use different useDispatch hooks, so the reader can't tell which store to read from. Give each API its own reducerPath."
+  "49": "useReadQuery: APIs with reducerPath \"\" use different useDispatch hooks, so the reader can't tell which store to read from. Give each API its own reducerPath.",
+  "50": "RTK Query: this function needs an api from `createApi`, created by the same copy of Redux Toolkit."
 }

@@ -1,5 +1,5 @@
 import { configureStore } from '@reduxjs/toolkit'
-import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query'
+import { createApi, dehydrate, fetchBaseQuery } from '@reduxjs/toolkit/query'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,6 +22,6 @@ export default async function ServerImportPage() {
     middleware: (getDefault) => getDefault().concat(coreApi.middleware),
   })
   await store.dispatch(coreApi.endpoints.getProbe.initiate('server-import'))
-  const payload = store.dispatch(coreApi.util.dehydrate())
+  const payload = store.dispatch(dehydrate(coreApi))
   return <pre data-testid="payload">{JSON.stringify(payload)}</pre>
 }
