@@ -645,6 +645,64 @@ describe('conditional skipping of asyncThunks', () => {
     )
   })
 
+  test.each(['direct', 'external', 'already aborted', 'inside condition'])(
+    'aborts before a pending condition settles (%s)',
+    async (mode) => {
+      const gate = promiseWithResolvers<boolean>()
+      const controller = new AbortController()
+      const asyncThunk = createAsyncThunk('test', payloadCreator, {
+        condition: () => {
+          if (mode === 'inside condition') controller.abort()
+          return gate.promise
+        },
+      })
+
+      if (mode === 'already aborted') controller.abort()
+      const promise = asyncThunk(arg, { signal: controller.signal })(
+        dispatch,
+        getState,
+        extra,
+      )
+      if (mode === 'direct') promise.abort('stop')
+      if (mode === 'external') controller.abort()
+
+      try {
+        const result = await Promise.race([promise, delay(0)])
+        expect(result).toMatchObject({
+          type: asyncThunk.rejected.type,
+          error: {
+            name: 'AbortError',
+            message: mode === 'direct' ? 'stop' : 'External signal was aborted',
+          },
+          meta: { aborted: true, condition: false },
+        })
+        expect(dispatch).toHaveBeenCalledWith(result)
+      } finally {
+        if (mode === 'external') gate.reject(new Error('late'))
+        else gate.resolve(false)
+        await delay(0)
+      }
+      expect(dispatch).toHaveBeenCalledOnce()
+      expect(payloadCreator).not.toHaveBeenCalled()
+    },
+  )
+
+  test('dispatches a rejection when the condition throws', async () => {
+    const asyncThunk = createAsyncThunk('test', payloadCreator, {
+      condition: () => {
+        throw new Error('failed')
+      },
+    })
+    const result = await asyncThunk(arg)(dispatch, getState, extra)
+    expect(result).toMatchObject({
+      type: asyncThunk.rejected.type,
+      error: { message: 'failed' },
+      meta: { aborted: false, condition: false },
+    })
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(result)
+    expect(payloadCreator).not.toHaveBeenCalled()
+  })
+
   test('aborting during an async condition dispatches a rejected action with an AbortError', async () => {
     const condition = async () => {
       await delay(25)

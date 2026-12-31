@@ -643,10 +643,33 @@ export const createAsyncThunk = /* @__PURE__ */ (() => {
 
         const promise = (async function () {
           let finalAction: ReturnType<typeof fulfilled | typeof rejected>
+          function createAbortedPromise() {
+            return new Promise<never>((_, reject) => {
+              abortHandler = () => {
+                reject({
+                  name: 'AbortError',
+                  message: abortReason || 'Aborted',
+                })
+              }
+              if (abortController.signal.aborted) {
+                abortHandler()
+              } else {
+                abortController.signal.addEventListener('abort', abortHandler, {
+                  once: true,
+                })
+              }
+            })
+          }
+
           try {
+            let abortedPromise: Promise<never> | undefined
             let conditionResult = options?.condition?.(arg, { getState, extra })
             if (isThenable(conditionResult)) {
-              conditionResult = await conditionResult
+              abortedPromise = createAbortedPromise()
+              conditionResult = await Promise.race([
+                abortedPromise,
+                conditionResult,
+              ])
             }
 
             if (conditionResult === false) {
@@ -669,17 +692,7 @@ export const createAsyncThunk = /* @__PURE__ */ (() => {
               }
             }
 
-            const abortedPromise = new Promise<never>((_, reject) => {
-              abortHandler = () => {
-                reject({
-                  name: 'AbortError',
-                  message: abortReason || 'Aborted',
-                })
-              }
-              abortController.signal.addEventListener('abort', abortHandler, {
-                once: true,
-              })
-            })
+            abortedPromise ??= createAbortedPromise()
             dispatch(
               pending(
                 requestId,
