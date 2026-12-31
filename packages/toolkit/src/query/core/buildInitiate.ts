@@ -52,6 +52,7 @@ import type {
   ThunkApiMetaConfig,
 } from './buildThunks'
 import type { ApiEndpointQuery } from './module'
+import type { reuseRequestSymbol } from './queryRef'
 import type {
   RequestOutcome,
   RunningQuery,
@@ -143,6 +144,7 @@ export type StartQueryActionCreatorOptions = {
   [forceQueryFnSymbol]?: () => MaybePromise<QueryReturnValue>
   [startReasonSymbol]?: QueryStartReason
   [hydrateLifecyclesSymbol]?: boolean
+  [reuseRequestSymbol]?: string
 }
 
 type RefetchOptions = {

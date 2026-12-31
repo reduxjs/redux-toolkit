@@ -649,13 +649,13 @@ Entries you write by hand are not redacted.
 
 What happens next depends on the hook that reads the failed entry:
 
-| Hook               | With an entry that had already failed on the server                       |
-| ------------------ | ------------------------------------------------------------------------- |
-| `useQuery`         | Sends a new request when the component mounts                             |
-| `useStartQuery`    | Sends a new request when the component mounts                             |
-| `useSuspenseQuery` | Throws the error to the nearest error boundary, without sending a request |
+| Hook                                | With an entry that had already failed on the server                       |
+| ----------------------------------- | ------------------------------------------------------------------------- |
+| `useQuery`                          | Sends a new request when the component mounts                             |
+| `useSuspenseQuery`                  | Throws the error to the nearest error boundary, without sending a request |
+| `useStartQuery` with `useReadQuery` | `useReadQuery` throws the error the same way, without sending a request   |
 
-To retry after `useSuspenseQuery` throws, dispatch [`api.util.resetQueryError`](../api/created-api/api-slice-utils.mdx#resetqueryerror) from the error boundary's reset handler. To have the client fetch instead of showing the error, leave failed entries out:
+To retry after one of these hooks throws, dispatch [`api.util.resetQueryError`](../api/created-api/api-slice-utils.mdx#resetqueryerror) from the error boundary's reset handler. To have the client fetch instead of showing the error, leave failed entries out:
 
 ```ts no-transpile
 dehydrate(api, {
@@ -752,7 +752,7 @@ Check these in order:
 2. Is the query in the payload? If it was still running when you called `dehydrate`, it isn't.
 3. Is `originalArgs` the same value and type that the hook receives?
 4. Does the console show a warning from `hydrate`?
-5. Did the query fail on the server? `useQuery` and `useStartQuery` retry it.
+5. Did the query fail on the server? `useQuery` retries it.
 6. Is `refetchOnMountOrArgChange` set?
 
 ## Options reference

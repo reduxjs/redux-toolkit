@@ -66,6 +66,7 @@ import type { StoreRuntime } from './buildMiddleware/runtime'
 import { findRunningRequest } from './buildMiddleware/runtime'
 import type { AllSelectors } from './buildSelectors'
 import type { ApiEndpointQuery, PrefetchOptions } from './module'
+import { reuseRequestSymbol } from './queryRef'
 import {
   createAsyncThunk,
   isAllOf,
@@ -1175,6 +1176,11 @@ In the case of an unhandled error, no tags will be "provided" or "invalidated".`
         // request came from restored state, so it fetches
         if (requestState?.status === 'pending') {
           return !!runtime
+        }
+
+        const reusedRequestId = queryThunkArg[reuseRequestSymbol]
+        if (reusedRequestId && requestState?.requestId === reusedRequestId) {
+          return false
         }
 
         // A page fetch past the first or last page has nothing to request,

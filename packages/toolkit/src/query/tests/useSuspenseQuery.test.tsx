@@ -37,7 +37,10 @@ interface PostError {
   message: string
 }
 
-const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+const tick = (ms = 0) =>
+  vi.isFakeTimers()
+    ? vi.advanceTimersByTimeAsync(ms)
+    : new Promise((r) => setTimeout(r, ms))
 
 // React 18 has no `Activity`
 const Activity = (
@@ -233,6 +236,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   consoleErrorSpy.mockRestore()
   consoleWarnSpy.mockRestore()
 })
@@ -400,6 +404,7 @@ describe('useSuspenseQuery', () => {
     expect(screen.getByText('fallback')).toBeTruthy()
   })
   test('abandoned render: entry is kept for retainFor after settling, then removed', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     function RetainView({ id }: { id: number }) {
       const { data } = t.api.endpoints.getPost.useSuspenseQuery(id, {
@@ -426,6 +431,7 @@ describe('useSuspenseQuery', () => {
   })
 
   test('a reader joining with a longer retainFor extends the retention', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     function RetainView({ retainFor }: { retainFor: number }) {
       const { data } = t.api.endpoints.getPost.useSuspenseQuery(1, {
@@ -705,6 +711,7 @@ describe('useSuspenseQuery', () => {
   })
 
   test('abandoned render that joined a request started elsewhere: entry is kept for retainFor', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     t.store.dispatch(t.api.endpoints.getPost.initiate(1, { subscribe: false }))
     function RetainView({ id }: { id: number }) {
@@ -729,6 +736,7 @@ describe('useSuspenseQuery', () => {
   })
 
   test('retainFor counts from when the request settles, not from when a committed reader unmounts', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     function RetainView({ id }: { id: number }) {
       const { data } = t.api.endpoints.getPost.useSuspenseQuery(id, {
@@ -812,6 +820,69 @@ describe('useSuspenseQuery', () => {
     await waitFor(() =>
       expect(screen.getByTestId('post').textContent).toBe('post 1 v2'),
     )
+  })
+
+  test.each([
+    ['default', false],
+    ['StrictMode', true],
+  ])(
+    'refetchOnMountOrArgChange sends one request when nothing is cached (%s)',
+    async (_, strict) => {
+      const t = setup()
+      function RefetchingView({ id }: { id: number }) {
+        const { data } = t.api.endpoints.getPost.useSuspenseQuery(id, {
+          refetchOnMountOrArgChange: true,
+        })
+        return <div data-testid="post">{data.title}</div>
+      }
+      const view = (id: number) => {
+        const ui = (
+          <Suspense fallback={<div>fallback</div>}>
+            <RefetchingView id={id} />
+          </Suspense>
+        )
+        return strict ? <StrictMode>{ui}</StrictMode> : ui
+      }
+      const { rerender } = await t.render(view(1))
+      await t.settle(1, 'data')
+      expect(screen.getByTestId('post').textContent).toBe('post 1')
+      expect(t.calls).toEqual([1])
+
+      await act(async () => {
+        rerender(view(2))
+      })
+      await t.settle(2, 'data')
+      expect(screen.getByTestId('post').textContent).toBe('post 2')
+      expect(t.calls).toEqual([1, 2])
+
+      await act(async () => {
+        rerender(view(1))
+      })
+      expect(t.calls).toEqual([1, 2, 1])
+    },
+  )
+
+  test('refetchOnMountOrArgChange refetches a result left by a render that never committed', async () => {
+    vi.useFakeTimers()
+    const t = setup()
+    function RefetchingView() {
+      const { data } = t.api.endpoints.getPost.useSuspenseQuery(1, {
+        refetchOnMountOrArgChange: true,
+      })
+      return <div data-testid="post">{data.title}</div>
+    }
+    const ui = (
+      <Suspense fallback={<div>fallback</div>}>
+        <RefetchingView />
+      </Suspense>
+    )
+    const { unmount } = await t.render(ui)
+    unmount()
+    await t.settle(1, 'data')
+    await tick(10_000)
+    await t.render(ui)
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    expect(t.calls).toEqual([1, 1])
   })
 
   test('promise identity: initiate returns a new object per call; running lookup is stable while pending', async () => {

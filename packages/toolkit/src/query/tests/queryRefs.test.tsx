@@ -12,7 +12,8 @@ import {
   useReadQuery,
 } from '@reduxjs/toolkit/query/react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
+import * as React from 'react'
 import { Component, createContext, StrictMode, Suspense, useState } from 'react'
 import type { ReactReduxContextValue } from 'react-redux'
 import {
@@ -30,7 +31,20 @@ interface PostError {
   message: string
 }
 
-const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+const tick = (ms = 0) =>
+  vi.isFakeTimers()
+    ? vi.advanceTimersByTimeAsync(ms)
+    : new Promise((r) => setTimeout(r, ms))
+
+// React 18 has no `Activity`
+const Activity = (
+  React as unknown as {
+    Activity: ComponentType<{
+      mode: 'visible' | 'hidden'
+      children: ReactNode
+    }>
+  }
+).Activity
 
 function setup({
   keepUnusedDataFor = 60,
@@ -54,6 +68,16 @@ function setup({
             waiters.push({ key: id, settle })
           }),
         providesTags: (_result, _error, id) => [{ type: 'Post', id }],
+      }),
+      getPage: build.query<Post, { page: number }>({
+        queryFn: ({ page }) =>
+          new Promise((settle) => {
+            calls.push(page)
+            waiters.push({ key: page, settle })
+          }),
+        serializeQueryArgs: ({ endpointName }) => endpointName,
+        forceRefetch: ({ currentArg, previousArg }) =>
+          currentArg !== previousArg,
       }),
       getDraft: build.query<Post, number>({
         queryFn: (id) => ({ data: { id, title: `draft ${id}` } }),
@@ -186,6 +210,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   consoleErrorSpy.mockRestore()
 })
 
@@ -414,7 +439,81 @@ describe('useStartQuery + useReadQuery', () => {
     expect(t.calls).toEqual([1])
   })
 
+  test('an endpoint with forceRefetch refetches from the start hook, but not from resetQueryError or a mounting reader', async () => {
+    const t = setup()
+    t.api.enhanceEndpoints({
+      endpoints: { getPost: { forceRefetch: () => true } },
+    })
+    const queryRef = t.store.dispatch(t.api.endpoints.getPost.startQuery(1))
+    await t.settle(1, 'data')
+    await t.render(
+      <Suspense fallback={<div>fallback</div>}>
+        <t.PostReader queryRef={queryRef} />
+      </Suspense>,
+    )
+    expect(t.calls).toEqual([1])
+    await act(async () => {
+      t.store.dispatch(t.api.util.resetQueryError('getPost', 1))
+    })
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+    expect(t.calls).toEqual([1])
+    cleanup()
+
+    const { Parent } = makeParent(t)
+    await t.render(<Parent id={1} />)
+    expect(t.calls).toEqual([1, 1])
+  })
+
+  test('the start hook retries a failure that useSuspenseQuery threw', async () => {
+    const t = setup()
+    function SuspensePost() {
+      return <>{t.api.endpoints.getPost.useSuspenseQuery(1).data.title}</>
+    }
+    await t.render(
+      <ErrorBoundary>
+        <Suspense fallback={<div>fallback</div>}>
+          <SuspensePost />
+        </Suspense>
+      </ErrorBoundary>,
+    )
+    await t.settle(1, 'error')
+    expect(screen.getByTestId('boundary')).toBeTruthy()
+    cleanup()
+    const { Parent } = makeParent(t)
+    await t.render(<Parent id={1} />)
+    expect(t.calls).toEqual([1, 1])
+    await t.settle(1, 'data')
+    expect(screen.getByTestId('post').textContent).toBe('post 1')
+  })
+
+  test('refetchOnMountOrArgChange refetches a result left by a render that never committed', async () => {
+    vi.useFakeTimers()
+    const t = setup()
+    function Suspends(): ReactNode {
+      throw new Promise(() => {})
+    }
+    function RefetchingParent({ abandon }: { abandon: boolean }) {
+      const [queryRef] = t.api.endpoints.getPost.useStartQuery(1, {
+        refetchOnMountOrArgChange: true,
+      })
+      return abandon ? <Suspends /> : <t.PostReader queryRef={queryRef} />
+    }
+    const view = (abandon: boolean) => (
+      <Suspense fallback={<div>fallback</div>}>
+        <RefetchingParent abandon={abandon} />
+      </Suspense>
+    )
+    const { unmount } = await t.render(view(true))
+    unmount()
+    await t.settle(1, 'data')
+    await tick(10_000)
+    await t.render(view(false))
+    expect(screen.getByTestId('post').textContent).toContain('post 1')
+    expect(t.calls).toEqual([1, 1])
+  })
+
   test('the entry stays while the parent is mounted, even without a reader', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     function ParentOnly() {
       t.api.endpoints.getPost.useStartQuery(1, { retainFor: 0.1 })
@@ -432,6 +531,7 @@ describe('useStartQuery + useReadQuery', () => {
   })
 
   test('an abandoned render: the entry is kept for retainFor after settling, then removed', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     function Suspends(): ReactNode {
       throw new Promise(() => {})
@@ -481,6 +581,105 @@ describe('useStartQuery + useReadQuery', () => {
   })
 })
 
+describe.each(['useStartQuery', 'useSuspenseQuery'] as const)(
+  '%s: reusing the request its first render started',
+  (hookName) => {
+    function makePages(t: ReturnType<typeof setup>) {
+      const { getPage } = t.api.endpoints
+      function StartPage({ page }: { page: number }) {
+        const [queryRef] = getPage.useStartQuery({ page })
+        return <t.PostReader queryRef={queryRef} />
+      }
+      function SuspensePage({ page }: { page: number }) {
+        const { data } = getPage.useSuspenseQuery({ page })
+        return <div data-testid="post">{data.title}</div>
+      }
+      const Page = hookName === 'useStartQuery' ? StartPage : SuspensePage
+      return (page: number) => (
+        <Suspense fallback={<div>fallback</div>}>
+          <Page page={page} />
+        </Suspense>
+      )
+    }
+
+    test('an equal arg object reuses the request', async () => {
+      const t = setup()
+      const view = makePages(t)
+      await t.render(view(1))
+      await t.settle(1, 'data')
+      expect(screen.getByTestId('post').textContent).toBe('post 1')
+      expect(t.calls).toEqual([1])
+    })
+
+    test('a different arg that shares the cache entry sends its own request', async () => {
+      const t = setup()
+      const view = makePages(t)
+      const { unmount } = await t.render(view(1))
+      unmount()
+      await t.settle(1, 'data')
+      await t.render(view(2))
+      expect(t.calls).toEqual([1, 2])
+      await t.settle(2, 'data')
+      expect(screen.getByTestId('post').textContent).toBe('post 2')
+    })
+
+    test('an arg that changes while the first request loads sends its own request', async () => {
+      const t = setup()
+      const view = makePages(t)
+      const { rerender } = await t.render(view(1))
+      await act(async () => {
+        rerender(view(2))
+      })
+      await t.settle(1, 'data')
+      expect(t.calls).toEqual([1, 2])
+      await t.settle(2, 'data')
+      expect(screen.getByTestId('post').textContent).toBe('post 2')
+    })
+
+    test.runIf(Activity).each([
+      ['default', false],
+      ['StrictMode', true],
+    ])(
+      'refetchOnMountOrArgChange refetches when a hidden Activity is shown again (%s)',
+      async (_, strict) => {
+        vi.useFakeTimers()
+        const t = setup()
+        const { getPost } = t.api.endpoints
+        const options = { refetchOnMountOrArgChange: true }
+        function StartPost() {
+          const [queryRef] = getPost.useStartQuery(1, options)
+          return <t.PostReader queryRef={queryRef} />
+        }
+        function SuspensePost() {
+          return <>{getPost.useSuspenseQuery(1, options).data.title}</>
+        }
+        const post =
+          hookName === 'useStartQuery' ? <StartPost /> : <SuspensePost />
+        const view = (mode: 'visible' | 'hidden') => {
+          const ui = (
+            <Suspense fallback={<div>fallback</div>}>
+              <Activity mode={mode}>{post}</Activity>
+            </Suspense>
+          )
+          return strict ? <StrictMode>{ui}</StrictMode> : ui
+        }
+        const { rerender } = await t.render(view('visible'))
+        await t.settle(1, 'data')
+        expect(t.calls).toEqual([1])
+        await act(async () => {
+          rerender(view('hidden'))
+        })
+        await act(() => tick(10_000))
+        expect(t.calls).toEqual([1])
+        await act(async () => {
+          rerender(view('visible'))
+        })
+        expect(t.calls).toEqual([1, 1])
+      },
+    )
+  },
+)
+
 describe('startQuery', () => {
   test('startQuery outside React starts the request; a reader suspends on it, then shows data', async () => {
     const t = setup()
@@ -513,6 +712,7 @@ describe('startQuery', () => {
   })
 
   test('a ref that is never read is removed retainFor seconds after it settles', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     t.store.dispatch(t.api.endpoints.getPost.startQuery(1, { retainFor: 0.1 }))
     await t.settle(1, 'data')
@@ -533,6 +733,7 @@ describe('startQuery', () => {
   })
 
   test('a ref read after its entry was removed starts a new request', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.05 })
     const queryRef = t.store.dispatch(
       t.api.endpoints.getPost.startQuery(1, { retainFor: 0.1 }),

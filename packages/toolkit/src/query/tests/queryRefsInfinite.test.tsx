@@ -21,7 +21,10 @@ interface PageError {
 
 type FeedRef = TypedInfiniteQueryRef<Page, string, number>
 
-const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+const tick = (ms = 0) =>
+  vi.isFakeTimers()
+    ? vi.advanceTimersByTimeAsync(ms)
+    : new Promise((r) => setTimeout(r, ms))
 
 function setup({
   keepUnusedDataFor = 60,
@@ -191,6 +194,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   consoleErrorSpy.mockRestore()
 })
 
@@ -422,6 +426,7 @@ describe('startQuery on an infinite endpoint', () => {
   })
 
   test('a serialized ref read after its entry was removed restarts at its initialPageParam', async () => {
+    vi.useFakeTimers()
     const t = setup({ keepUnusedDataFor: 0.01 })
     const original = t.store.dispatch(
       t.api.endpoints.getFeed.startQuery('a', {
