@@ -35,7 +35,7 @@ import type {
   UseQuerySubscriptionResult,
 } from './buildHooks'
 import { reactUse, useEffect, useMemo, useRef } from './reactImports'
-import { skipToken } from './rtkqImports'
+import { copyWithStructuralSharing, skipToken } from './rtkqImports'
 import { useStableQueryArgs } from './useSerializedStableValue'
 import { useShallowStableValue } from './useShallowStableValue'
 
@@ -334,7 +334,9 @@ type SubscriptionHook = (
     refetchOnMountOrArgChange?: boolean | number
     initialPageParam?: unknown
     skip?: boolean
-    [reuseRequestSymbol]?: string
+    // Called when the subscription effect runs, which can be long after the
+    // render: showing a hidden `<Activity>` runs effects again.
+    [reuseRequestSymbol]?: () => string | undefined
   },
 ) => {
   refetch: unknown
@@ -345,6 +347,7 @@ type SubscriptionHook = (
 type QueryStateHook = (arg: any) => {
   requestId?: string
   fulfilledTimeStamp?: number
+  originalArgs?: unknown
   isError: boolean
   isFetching: boolean
   error?: unknown
@@ -435,23 +438,26 @@ const getUncommittedSuspends = createRequestTracker()
 const REUSE_RESULT_MS = 5_000
 
 /**
- * Whether the entry holds a recent result of a tracked request. React discards
- * the state of a suspended first mount, so a retry of that render looks the
- * same as a later, unrelated mount. The age limit is a guess between the two:
- * a retry that commits after the limit sends one extra request if
- * `refetchOnMountOrArgChange` is set. Failures have no limit, since retrying
- * them during render can loop.
+ * Whether a tracked request's result still answers `arg`. The arg can differ
+ * when `serializeQueryArgs` gives several args one cache entry. It is compared
+ * by value, since a retried first render creates new arg objects.
+ *
+ * React discards the state of a suspended first mount, so a retry of that
+ * render looks the same as a later, unrelated mount. The age limit is a guess
+ * between the two: a retry that commits after the limit sends one extra
+ * request if `refetchOnMountOrArgChange` is set. Failures are always reused,
+ * since retrying them during render can loop.
  */
-const isUncommittedResult = (
-  ids: Set<string | undefined>,
+const isReusableResult = (
   {
-    requestId,
     fulfilledTimeStamp,
-  }: { requestId?: string; fulfilledTimeStamp?: number },
+    originalArgs,
+  }: { fulfilledTimeStamp?: number; originalArgs?: unknown },
+  arg: unknown,
 ) =>
-  ids.has(requestId) &&
-  (fulfilledTimeStamp === undefined ||
-    Date.now() - fulfilledTimeStamp < REUSE_RESULT_MS)
+  fulfilledTimeStamp === undefined ||
+  (Date.now() - fulfilledTimeStamp < REUSE_RESULT_MS &&
+    copyWithStructuralSharing(originalArgs, arg) === originalArgs)
 
 const selectEntry = (
   dispatch: ReturnType<QueryRefDispatchHook>,
@@ -514,7 +520,9 @@ export function buildStartQueryHook({
         entry.data === undefined &&
         entry.startedSeq === undefined
       const reusedRequestId =
-        isHydratedError || isUncommittedResult(uncommittedStarts, entry)
+        isHydratedError ||
+        (uncommittedStarts.has(entry.requestId) &&
+          isReusableResult(entry, stableArg))
           ? entry.requestId
           : undefined
       const newRef = dispatch(
@@ -537,7 +545,10 @@ export function buildStartQueryHook({
 
     const { refetch, fetchNextPage, fetchPreviousPage } = useSubscription(arg, {
       ...subscriptionOptions,
-      [reuseRequestSymbol]: requestId,
+      [reuseRequestSymbol]: () =>
+        isReusableResult(selectEntry(dispatch, endpoint, stableArg), stableArg)
+          ? requestId
+          : undefined,
     })
 
     return useMemo(
@@ -584,7 +595,7 @@ export function buildSuspenseQueryHook({
     // The request this component suspended on already has the data that
     // `refetchOnMountOrArgChange` asks for.
     const uncommittedSuspends = getUncommittedSuspends(dispatch)
-    const requestId = isUncommittedResult(uncommittedSuspends, result)
+    const requestId = uncommittedSuspends.has(result.requestId)
       ? result.requestId
       : undefined
     useEffect(() => {
@@ -595,7 +606,8 @@ export function buildSuspenseQueryHook({
     const subscription = useSubscription(arg, {
       ...subscriptionOptions,
       skip: false,
-      [reuseRequestSymbol]: requestId,
+      [reuseRequestSymbol]: () =>
+        isReusableResult(result, arg) ? requestId : undefined,
     })
     if (arg === skipToken) return withSubscription(result, subscription)
     return readEntry({
@@ -764,7 +776,7 @@ export const useReadQuery: UseReadQuery = (
   const subscription = useSubscription(arg, {
     refetchOnMountOrArgChange: false,
     initialPageParam,
-    [reuseRequestSymbol]: result.requestId,
+    [reuseRequestSymbol]: () => result.requestId,
   })
   return readEntry({
     dispatch,

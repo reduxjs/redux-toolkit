@@ -1849,9 +1849,9 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
     ).refetchCachedPages
     const stableRefetchCachedPages = useShallowStableValue(refetchCachedPages)
 
-    const reusedRequestId = (rest as { [reuseRequestSymbol]?: string })[
-      reuseRequestSymbol
-    ]
+    const getReusedRequestId = (
+      rest as { [reuseRequestSymbol]?: () => string | undefined }
+    )[reuseRequestSymbol]
 
     const promiseRef = useRef<T>(undefined)
 
@@ -1890,7 +1890,7 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
             forceRefetch: refetchOnMountOrArgChange,
             // Spread, because the published types this file is also checked
             // against declare their own copy of the symbol
-            ...{ [reuseRequestSymbol]: reusedRequestId },
+            ...{ [reuseRequestSymbol]: getReusedRequestId?.() },
             ...(isInfiniteQueryDefinition(endpointDefinitions[endpointName])
               ? {
                   initialPageParam: stableInitialPageParam,
