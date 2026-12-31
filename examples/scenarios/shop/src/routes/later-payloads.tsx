@@ -1,6 +1,6 @@
 import { Suspense, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { hydrate, type DehydratedStateFromApi } from '@reduxjs/toolkit/query'
 import { ErrorBoundary } from 'react-error-boundary'
 import { fetchFirstPage, startReviews } from '../serverFunctions'
 import { api } from '../store/api'
@@ -30,7 +30,7 @@ function LaterPayloads() {
     dispatch(
       keepLongerList
         ? hydrateKeepingLongerLists(api, payload)
-        : api.util.hydrate(payload),
+        : hydrate(api, payload),
     )
   }
 
@@ -44,7 +44,7 @@ function LaterPayloads() {
       <button
         onClick={async () => {
           const payload = (await startReviews({ data: 'teas-1' })) as Payload
-          dispatch(api.util.hydrate(payload))
+          dispatch(hydrate(api, payload))
           setShowReviews(true)
         }}
       >

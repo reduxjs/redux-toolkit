@@ -66,6 +66,33 @@ type ExtraModules<Modules, Names extends keyof Modules> = [Names] extends [
   ? unknown
   : UnionToIntersection<Modules[Names]>
 
+/**
+ * The part of `Api` that functions such as `hydrate` infer the type
+ * arguments from. This is much cheaper than inferring them from `Api` itself,
+ * which makes TypeScript walk every field.
+ */
+export interface ApiLike<
+  BaseQuery extends BaseQueryFn,
+  Definitions extends EndpointDefinitions,
+  ReducerPath extends string,
+  TagTypes extends string,
+  Enhancers extends ModuleName,
+> {
+  /**
+   * Only exists in the types. Do not read it.
+   */
+  // Methods are compared bivariantly, so this field does not make an `Api`
+  // less assignable. The type is inline because declaration files have to be
+  // able to name it.
+  readonly '~types'?: {
+    baseQuery(value: BaseQuery): void
+    definitions(value: Definitions): void
+    reducerPath(value: ReducerPath): void
+    tagTypes(value: TagTypes): void
+    enhancers(value: Enhancers): void
+  }
+}
+
 export type Api<
   BaseQuery extends BaseQueryFn,
   Definitions extends EndpointDefinitions,
@@ -78,7 +105,8 @@ export type Api<
   ExtraModules<
     ApiModules<BaseQuery, Definitions, ReducerPath, TagTypes>,
     Exclude<Enhancers, CoreModule>
-  > & {
+  > &
+  ApiLike<BaseQuery, Definitions, ReducerPath, TagTypes, Enhancers> & {
     /**
      * A function to inject the endpoints into the original API, but also give you that same API with correct types for these endpoints back. Useful with code-splitting.
      */

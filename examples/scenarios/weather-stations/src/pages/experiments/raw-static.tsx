@@ -1,4 +1,5 @@
 import type { GetStaticProps } from 'next'
+import { dehydrate } from '@reduxjs/toolkit/query'
 import {
   cases,
   experimentsApi,
@@ -9,7 +10,7 @@ import {
 export const getStaticProps: GetStaticProps = async () => {
   const store = makeExperimentStore()
   await cases['no-argument'](store)
-  const payload = store.dispatch(experimentsApi.util.dehydrate())
+  const payload = store.dispatch(dehydrate(experimentsApi))
   return {
     props: {
       payload: process.env.RAW_STATIC

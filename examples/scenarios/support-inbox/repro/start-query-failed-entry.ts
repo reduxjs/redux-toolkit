@@ -8,6 +8,7 @@ import { Provider } from 'react-redux'
 import { configureStore } from '@reduxjs/toolkit'
 import {
   createApi,
+  hydrate,
   useReadQuery,
   type BaseQueryFn,
   type TypedQueryRef,
@@ -50,7 +51,7 @@ async function run(name: string, element: ReactNode) {
     middleware: (getDefault) => getDefault().concat(api.middleware),
   })
   store.dispatch(
-    api.util.hydrate({
+    hydrate(api, {
       version: 1,
       reducerPath: 'api',
       queries: [

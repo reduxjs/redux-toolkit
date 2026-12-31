@@ -2,7 +2,11 @@
  * Checked by `pnpm typecheck`, never run. Shows which payload types TanStack accepts without a cast.
  */
 import { createRouter } from '@tanstack/react-router'
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import {
+  dehydrate,
+  hydrate,
+  type DehydratedStateFromApi,
+} from '@reduxjs/toolkit/query'
 import { routeTree } from '../src/routeTree.gen'
 import { api } from '../src/store/api'
 import { makeStore } from '../src/store/store'
@@ -40,7 +44,7 @@ export const asIs = () =>
     routeTree,
     context,
     // @ts-expect-error `error: unknown` may not be serializable
-    dehydrate: () => ({ rtkQuery: store.dispatch(api.util.dehydrate()) }),
+    dehydrate: () => ({ rtkQuery: store.dispatch(dehydrate(api)) }),
   })
 
 export const serializableErrorOnly = () =>
@@ -67,6 +71,6 @@ export const both = () =>
     context,
     dehydrate: () => ({ rtkQuery: {} as PayloadWith<SafeError, 'Promise'> }),
     hydrate: ({ rtkQuery }) => {
-      store.dispatch(api.util.hydrate(rtkQuery))
+      store.dispatch(hydrate(api, rtkQuery))
     },
   })

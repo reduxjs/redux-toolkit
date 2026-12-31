@@ -1,6 +1,6 @@
 # Recipe book
 
-A client-rendered React app that saves its RTK Query cache with `api.util.dehydrate` and restores it with `api.util.hydrate`. The page also contains startup data written by hand by a small server that does not use React.
+A client-rendered React app that saves its RTK Query cache with `dehydrate` and restores it with `hydrate`. The page also contains startup data written by hand by a small server that does not use React.
 
 - `EXPECTED.md`: what each flow should do, written before the app
 - `FINDINGS.md`: what happened
@@ -11,7 +11,7 @@ A client-rendered React app that saves its RTK Query cache with `api.util.dehydr
 
 ## Run
 
-`@reduxjs/toolkit` is installed from `.scenario-artifacts/reduxjs-toolkit-2.17.0.tgz` in the repo root. It has the same version number as the published 2.17.0, which does not have `api.util.hydrate`.
+`@reduxjs/toolkit` is installed from `.scenario-artifacts/reduxjs-toolkit-2.17.0.tgz` in the repo root. It has the same version number as the published 2.17.0, which does not have `hydrate`.
 
 ```sh
 pnpm install --ignore-workspace

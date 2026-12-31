@@ -1,5 +1,9 @@
 import type { AnyRouter } from '@tanstack/react-router'
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import {
+  dehydrate,
+  hydrate,
+  type DehydratedStateFromApi,
+} from '@reduxjs/toolkit/query'
 import type { api as shopApi } from './store/api'
 import type { AppStore } from './store/store'
 
@@ -29,7 +33,7 @@ export function connectRtkQuery(
     const sent = new Set<string>()
     const takeUnsent = () =>
       store.dispatch(
-        api.util.dehydrate({
+        dehydrate(api, {
           includePending: true,
           shouldDehydrateQuery: ({ queryCacheKey }) => {
             if (sent.has(queryCacheKey)) return false
@@ -63,11 +67,11 @@ export function connectRtkQuery(
   }
 
   router.options.hydrate = ({ rtkQuery }: RouterState) => {
-    const hydrate = (payload: Payload) =>
-      store.dispatch(api.util.hydrate(payload, { runLifecycles: true }))
+    const hydratePayload = (payload: Payload) =>
+      store.dispatch(hydrate(api, payload, { runLifecycles: true }))
 
-    hydrate(rtkQuery.initial)
-    void readAll(rtkQuery.late, hydrate)
+    hydratePayload(rtkQuery.initial)
+    void readAll(rtkQuery.late, hydratePayload)
   }
 }
 

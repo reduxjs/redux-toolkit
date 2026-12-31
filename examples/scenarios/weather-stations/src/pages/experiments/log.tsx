@@ -1,7 +1,11 @@
 import { useMemo, useState } from 'react'
 import type { GetServerSideProps } from 'next'
 import { Provider } from 'react-redux'
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import {
+  dehydrate,
+  hydrate,
+  type DehydratedStateFromApi,
+} from '@reduxjs/toolkit/query'
 import { experimentsApi, makeExperimentStore } from '../../experiments/api'
 
 type Props = { payload: DehydratedStateFromApi<typeof experimentsApi> }
@@ -9,7 +13,7 @@ type Props = { payload: DehydratedStateFromApi<typeof experimentsApi> }
 export const getServerSideProps: GetServerSideProps<Props> = async () => {
   const store = makeExperimentStore()
   await store.dispatch(experimentsApi.endpoints.log.initiate())
-  const payload = store.dispatch(experimentsApi.util.dehydrate())
+  const payload = store.dispatch(dehydrate(experimentsApi))
   return { props: { payload: JSON.parse(JSON.stringify(payload)) } }
 }
 
@@ -32,7 +36,7 @@ function Log() {
 export default function LogPage({ payload }: Props) {
   const [store] = useState(makeExperimentStore)
   useMemo(
-    () => store.dispatch(experimentsApi.util.hydrate(payload)),
+    () => store.dispatch(hydrate(experimentsApi, payload)),
     [store, payload],
   )
   return (

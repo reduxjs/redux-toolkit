@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import type { DehydrateOptions } from '@reduxjs/toolkit/query'
 
 const DEV = 'http://localhost:4361'
 const PRODUCTION = 'http://localhost:4362'
@@ -38,7 +39,8 @@ test.describe('how long restored entries stay', () => {
           const lab = window.setup({ keepUnusedDataFor })
           Object.assign(window, { lab })
           lab.store.dispatch(
-            lab.api.util.hydrate(
+            lab.hydrate(
+              lab.api,
               {
                 version: 1,
                 reducerPath: 'api',
@@ -84,7 +86,7 @@ test.describe('data without a timestamp', () => {
   ) =>
     page.evaluate(
       ([order, stamped]) => {
-        const { api, store, entry } = window.setup()
+        const { api, store, entry, hydrate } = window.setup()
         const makePayload = (title: string, age: number | undefined) => ({
           version: 1 as const,
           reducerPath: 'api' as const,
@@ -107,14 +109,14 @@ test.describe('data without a timestamp', () => {
         )
         const payloads =
           order === 'saved first' ? [saved, fromPage] : [fromPage, saved]
-        payloads.forEach((payload) => store.dispatch(api.util.hydrate(payload)))
+        payloads.forEach((payload) => store.dispatch(hydrate(api, payload)))
         const first = entry().data?.title
         store.dispatch(
           api.util.updateQueryData('getNote', 1, (draft) => {
             draft.title = 'edited'
           }),
         )
-        store.dispatch(api.util.hydrate(fromPage))
+        store.dispatch(hydrate(api, fromPage))
         return { first, afterEdit: entry().data?.title }
       },
       [order, stamped] as const,
@@ -194,10 +196,10 @@ for (const [mode, url] of [
       messages.length = 0
       const result = await page.evaluate(
         async ({ payload, schema }) => {
-          const { api, store, entry, keys } = window.setup({ schema })
+          const { api, store, entry, keys, hydrate } = window.setup({ schema })
           let thrown = ''
           try {
-            store.dispatch(api.util.hydrate(payload as never))
+            store.dispatch(hydrate(api, payload as never))
           } catch (error) {
             thrown = String(error)
           }
@@ -230,7 +232,7 @@ test('an endpoint injected later needs a second hydrate', async ({ page }) => {
   const messages = consoleOf(page)
   await open(page, DEV)
   const result = await page.evaluate(() => {
-    const { api, store, inject, keys } = window.setup()
+    const { api, store, inject, keys, dehydrate, hydrate } = window.setup()
     const payload = {
       version: 1,
       reducerPath: 'api',
@@ -243,12 +245,12 @@ test('an endpoint injected later needs a second hydrate', async ({ page }) => {
         },
       ],
     } as never
-    store.dispatch(api.util.hydrate(payload))
+    store.dispatch(hydrate(api, payload))
     const before = keys()
-    const lost = store.dispatch(api.util.dehydrate()).queries.length === 0
+    const lost = store.dispatch(dehydrate(api)).queries.length === 0
     inject()
     const afterInject = keys()
-    store.dispatch(api.util.hydrate(payload))
+    store.dispatch(hydrate(api, payload))
     return { before, lost, afterInject, afterSecond: keys() }
   })
   expect(result).toEqual({
@@ -265,12 +267,14 @@ test('newer data that fails its schema, for an entry that is already good', asyn
 }) => {
   await open(page, PRODUCTION)
   const result = await page.evaluate(async (payload) => {
-    const { api, store, entry, requests } = window.setup({ schema: true })
+    const { api, store, entry, requests, hydrate } = window.setup({
+      schema: true,
+    })
     await store.dispatch(api.endpoints.getNote.initiate(1))
     const newer = structuredClone(payload)
     newer.queries[0].data = 'old shape' as never
     newer.queries[0].fulfilledTimeStamp = Date.now() + 1000
-    store.dispatch(api.util.hydrate(newer as never))
+    store.dispatch(hydrate(api, newer as never))
     await new Promise((resolve) => setTimeout(resolve, 50))
     return { status: entry().status, data: entry().data, requests }
   }, payload)
@@ -281,7 +285,7 @@ for (const mode of ['fail', 'hang'] as const) {
   test(`good data, then a refetch that ${mode}s`, async ({ page }) => {
     await open(page, PRODUCTION)
     const result = await page.evaluate(async (mode) => {
-      const { api, store, entry, network } = window.setup()
+      const { api, store, entry, network, dehydrate } = window.setup()
       await store.dispatch(api.endpoints.getNote.initiate(1))
       network.mode = mode
       void store.dispatch(
@@ -289,10 +293,10 @@ for (const mode of ['fail', 'hang'] as const) {
       )
       await new Promise((resolve) => setTimeout(resolve, 20))
 
-      const save = (options?: Parameters<typeof api.util.dehydrate>[0]) => {
-        const text = JSON.stringify(store.dispatch(api.util.dehydrate(options)))
+      const save = (options?: DehydrateOptions) => {
+        const text = JSON.stringify(store.dispatch(dehydrate(api, options)))
         const next = window.setup()
-        next.store.dispatch(next.api.util.hydrate(JSON.parse(text)))
+        next.store.dispatch(next.hydrate(next.api, JSON.parse(text)))
         const { status, data } = next.entry()
         return { saved: JSON.parse(text).queries, restored: { status, data } }
       }
@@ -321,10 +325,10 @@ test('cost of one save', async ({ page }) => {
   for (const count of [50, 500, 2000]) {
     const result = await page
       .evaluate((count) => {
-        const { api, store } = window.setup()
+        const { api, store, dehydrate, hydrate } = window.setup()
         const text = 'Mix everything and bake for 30 minutes. '.repeat(50)
         store.dispatch(
-          api.util.hydrate({
+          hydrate(api, {
             version: 1,
             reducerPath: 'api',
             queries: Array.from({ length: count }, (_, id) => ({
@@ -340,7 +344,7 @@ test('cost of one save', async ({ page }) => {
         let size = 0
         for (let run = 0; run < 11; run++) {
           const start = performance.now()
-          const saved = JSON.stringify(store.dispatch(api.util.dehydrate()))
+          const saved = JSON.stringify(store.dispatch(dehydrate(api)))
           JSON.parse(saved)
           localStorage.setItem('cost', saved)
           times.push(performance.now() - start)

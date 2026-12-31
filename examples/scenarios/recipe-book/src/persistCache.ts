@@ -1,4 +1,5 @@
 import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { dehydrate, hydrate } from '@reduxjs/toolkit/query'
 import { api } from './api'
 import type { AppStore } from './store'
 
@@ -40,7 +41,7 @@ function readSaved(): SavedEntry[] {
  * that are not loaded yet, and everything only another tab has read.
  */
 function saveCache(store: AppStore) {
-  const { queries } = store.dispatch(api.util.dehydrate())
+  const { queries } = store.dispatch(dehydrate(api))
   const entries = new Map(readSaved().map((entry) => [nameOf(entry), entry]))
   for (const entry of queries) {
     if (entry.status !== 'fulfilled') continue
@@ -72,9 +73,7 @@ function belongsToSomeoneElse(store: AppStore) {
  */
 export function restoreCache(store: AppStore) {
   if (belongsToSomeoneElse(store)) localStorage.removeItem(STORAGE_KEY)
-  store.dispatch(
-    api.util.hydrate(toPayload(readSaved()), { retainFor: Infinity }),
-  )
+  store.dispatch(hydrate(api, toPayload(readSaved()), { retainFor: Infinity }))
 }
 
 export function clearCache(store: AppStore) {

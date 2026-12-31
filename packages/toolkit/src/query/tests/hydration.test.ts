@@ -1,9 +1,19 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 import type { Middleware, UnknownAction } from '@reduxjs/toolkit'
 import { configureStore, SHOULD_AUTOBATCH } from '@reduxjs/toolkit'
-import type { DehydratedState, HydrateOptions } from '@reduxjs/toolkit/query'
+import type {
+  DehydratedState,
+  DehydratedStateFromApi,
+  HydrateOptions,
+} from '@reduxjs/toolkit/query'
 import type { MockInstance } from 'vitest'
-import { createApi, fakeBaseQuery, QueryStatus } from '@reduxjs/toolkit/query'
+import {
+  createApi,
+  dehydrate,
+  fakeBaseQuery,
+  hydrate,
+  QueryStatus,
+} from '@reduxjs/toolkit/query'
 
 interface Post {
   id: number
@@ -116,7 +126,7 @@ function setup({
 
 type Env = ReturnType<typeof setup>
 type Store = ReturnType<Env['makeStore']>
-type Payload = Parameters<Env['api']['util']['hydrate']>[0]
+type Payload = DehydratedStateFromApi<Env['api']>
 
 const post = (id: number, title = `post ${id}`): Post => ({ id, title })
 
@@ -146,6 +156,15 @@ const providedPostIds = (store: Store) =>
     .map(([id]) => id)
 
 describe('dehydrate and hydrate', () => {
+  test('throw for an object that createApi did not create', () => {
+    const notAnApi = {} as ReturnType<typeof setup>['api']
+    const message = 'this function needs an api from `createApi`'
+    expect(() => dehydrate(notAnApi)).toThrow(message)
+    expect(() =>
+      hydrate(notAnApi, { version: 1, reducerPath: 'api', queries: [] }),
+    ).toThrow(message)
+  })
+
   let warn: MockInstance<typeof console.warn>
   let error: MockInstance<typeof console.error>
 
@@ -168,7 +187,7 @@ describe('dehydrate and hydrate', () => {
       await fetchOnServer(env, server, 1, { data: post(1) })
       const serverEntry = entryOf(server, 1)!
 
-      const payload = roundTrip(server.dispatch(env.api.util.dehydrate()))
+      const payload = roundTrip(server.dispatch(dehydrate(env.api)))
       expect(payload).toEqual({
         version: 1,
         reducerPath: 'api',
@@ -185,7 +204,7 @@ describe('dehydrate and hydrate', () => {
       })
 
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
 
       expect(
         env.api.endpoints.getPost.select(1)(client.getState()),
@@ -209,7 +228,7 @@ describe('dehydrate and hydrate', () => {
       const server = env.makeStore()
       await fetchOnServer(env, server, 1, { data: post(1) })
       await fetchOnServer(env, server, 2, { error: 'nope' })
-      const payload = server.dispatch(env.api.util.dehydrate())
+      const payload = server.dispatch(dehydrate(env.api))
 
       const actions: UnknownAction[] = []
       const record: Middleware = () => (next) => (action) => {
@@ -220,7 +239,7 @@ describe('dehydrate and hydrate', () => {
         reducer: { api: env.api.reducer },
         middleware: (gdm) => gdm().prepend(record).concat(env.api.middleware),
       })
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
 
       expect(actions).toHaveLength(1)
       expect(actions[0].meta).toMatchObject({ [SHOULD_AUTOBATCH]: true })
@@ -236,7 +255,7 @@ describe('dehydrate and hydrate', () => {
         error: 'database password is hunter2',
       })
 
-      const payload = roundTrip(server.dispatch(env.api.util.dehydrate()))
+      const payload = roundTrip(server.dispatch(dehydrate(env.api)))
       expect(payload.queries[0]).toMatchObject({
         status: 'rejected',
         error: {
@@ -247,7 +266,7 @@ describe('dehydrate and hydrate', () => {
       expect(JSON.stringify(payload)).not.toContain('hunter2')
 
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
       expect(
         env.api.endpoints.getPost.select(1)(client.getState()),
       ).toMatchObject({
@@ -264,7 +283,7 @@ describe('dehydrate and hydrate', () => {
       error.mockClear()
 
       vi.stubGlobal('window', undefined)
-      server.dispatch(env.api.util.dehydrate())
+      server.dispatch(dehydrate(env.api))
       vi.unstubAllGlobals()
 
       expect(error).toHaveBeenCalledOnce()
@@ -280,7 +299,7 @@ describe('dehydrate and hydrate', () => {
         message: `client sees ${err}`,
       }))
 
-      const payload = server.dispatch(env.api.util.dehydrate({ redactError }))
+      const payload = server.dispatch(dehydrate(env.api, { redactError }))
 
       expect(redactError).toHaveBeenCalledWith('not found', {
         queryCacheKey: 'getPost(1)',
@@ -307,14 +326,14 @@ describe('dehydrate and hydrate', () => {
       env.resolve('getPost(1)', { error: 'later failure' })
       await refetch
 
-      const payload = server.dispatch(env.api.util.dehydrate())
+      const payload = server.dispatch(dehydrate(env.api))
       expect(payload.queries[0]).toMatchObject({
         status: 'rejected',
         data: post(1),
       })
 
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
       expect(entryOf(client, 1)).toMatchObject({
         status: 'rejected',
         data: post(1),
@@ -326,7 +345,7 @@ describe('dehydrate and hydrate', () => {
       const env = setup()
       const client = env.makeStore()
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -354,7 +373,7 @@ describe('dehydrate and hydrate', () => {
         env.api.endpoints.getPost.initiate(id, { subscribe: false }),
       )
       const payload = server.dispatch(
-        env.api.util.dehydrate({ includePending: true }),
+        dehydrate(env.api, { includePending: true }),
       )
       return { server, request, payload }
     }
@@ -365,7 +384,7 @@ describe('dehydrate and hydrate', () => {
       server.dispatch(
         env.api.endpoints.getPost.initiate(1, { subscribe: false }),
       )
-      expect(server.dispatch(env.api.util.dehydrate()).queries).toEqual([])
+      expect(server.dispatch(dehydrate(env.api)).queries).toEqual([])
     })
 
     test('hydrate as pending and settle when the server request resolves', async () => {
@@ -377,7 +396,7 @@ describe('dehydrate and hydrate', () => {
       })
 
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
       expect(entryOf(client, 1)?.status).toBe('pending')
 
       const running = client.dispatch(
@@ -409,7 +428,7 @@ describe('dehydrate and hydrate', () => {
       const env = setup()
       const { payload } = await startOnServer(env)
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
 
       env.resolve('getPost(1)', { error: 'internal detail' })
       await expect(
@@ -432,7 +451,7 @@ describe('dehydrate and hydrate', () => {
       const env = setup()
       const { server, payload } = await startOnServer(env)
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
       expect(entryOf(client, 1)?.status).toBe('pending')
 
       server.dispatch(env.api.util.resetApiState())
@@ -468,7 +487,7 @@ describe('dehydrate and hydrate', () => {
         rejectStream = reject
       })
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -498,7 +517,7 @@ describe('dehydrate and hydrate', () => {
       })
       const client = env.makeStore()
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -526,7 +545,7 @@ describe('dehydrate and hydrate', () => {
       })
       const client = env.makeStore()
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -558,7 +577,7 @@ describe('dehydrate and hydrate', () => {
       // The server request has to start after the client's data was written
       vi.setSystemTime(2000)
       const { payload } = await startOnServer(env)
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
       vi.useRealTimers()
       expect(entryOf(client, 1)).toMatchObject({
         status: 'pending',
@@ -581,17 +600,17 @@ describe('dehydrate and hydrate', () => {
       const env = setup()
       const server = env.makeStore()
       await fetchOnServer(env, server, 1, { data: post(1) })
-      const payload = server.dispatch(env.api.util.dehydrate())
+      const payload = server.dispatch(dehydrate(env.api))
       const fulfilledTimeStamp = entryOf(server, 1)!.fulfilledTimeStamp!
 
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
       const afterFirst = client.getState()
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
       expect(client.getState()).toBe(afterFirst)
 
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -608,7 +627,7 @@ describe('dehydrate and hydrate', () => {
       expect(entryOf(client, 1)?.data).toEqual(post(1))
 
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -643,7 +662,7 @@ describe('dehydrate and hydrate', () => {
       }
 
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -659,7 +678,7 @@ describe('dehydrate and hydrate', () => {
       expectUnchanged()
 
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -690,7 +709,7 @@ describe('dehydrate and hydrate', () => {
       await fetchOnServer(env, server, 3, { data: post(3) })
 
       const payload = server.dispatch(
-        env.api.util.dehydrate({
+        dehydrate(env.api, {
           shouldDehydrateQuery: (entry) => entry.originalArgs !== 3,
         }),
       )
@@ -698,7 +717,7 @@ describe('dehydrate and hydrate', () => {
 
       const client = env.makeStore()
       client.dispatch(
-        env.api.util.hydrate(payload, {
+        hydrate(env.api, payload, {
           shouldHydrateQuery: (entry) => entry.originalArgs === 2,
         }),
       )
@@ -709,18 +728,18 @@ describe('dehydrate and hydrate', () => {
       const env = setup()
       const server = env.makeStore()
       await fetchOnServer(env, server, 1, { data: post(1) })
-      const first = server.dispatch(env.api.util.dehydrate())
+      const first = server.dispatch(dehydrate(env.api))
       await fetchOnServer(env, server, 2, { data: post(2) })
       const second = server.dispatch(
-        env.api.util.dehydrate({
+        dehydrate(env.api, {
           shouldDehydrateQuery: (e) => e.originalArgs === 2,
         }),
       )
 
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(first))
-      client.dispatch(env.api.util.hydrate(second))
-      client.dispatch(env.api.util.hydrate(first))
+      client.dispatch(hydrate(env.api, first))
+      client.dispatch(hydrate(env.api, second))
+      client.dispatch(hydrate(env.api, first))
       expect(Object.keys(client.getState().api.queries).sort()).toEqual([
         'getPost(1)',
         'getPost(2)',
@@ -764,7 +783,7 @@ describe('dehydrate and hydrate', () => {
         },
       ]
       for (const payload of bad) {
-        client.dispatch(env.api.util.hydrate(payload as Payload))
+        client.dispatch(hydrate(env.api, payload as Payload))
       }
       expect(client.getState()).toBe(before)
       expect(warn).toHaveBeenCalledTimes(9)
@@ -805,7 +824,7 @@ describe('dehydrate and hydrate', () => {
       )
 
       client.dispatch(
-        env.api.util.hydrate(fulfilledEntry('server'), {
+        hydrate(env.api, fulfilledEntry('server'), {
           ignoreEarlierFetches: true,
           keepRequestState: true,
         }),
@@ -834,7 +853,7 @@ describe('dehydrate and hydrate', () => {
       )
 
       client.dispatch(
-        env.api.util.hydrate(fulfilledEntry('server'), {
+        hydrate(env.api, fulfilledEntry('server'), {
           ignoreEarlierFetches: true,
         }),
       )
@@ -858,7 +877,7 @@ describe('dehydrate and hydrate', () => {
         env.api.endpoints.getPost.initiate(1, { subscribe: false }),
       )
       client.dispatch(
-        env.api.util.hydrate(fulfilledEntry('server'), {
+        hydrate(env.api, fulfilledEntry('server'), {
           ignoreEarlierFetches: true,
           keepRequestState: true,
         }),
@@ -880,7 +899,8 @@ describe('dehydrate and hydrate', () => {
         env.api.endpoints.getPost.initiate(1, { subscribe: false }),
       )
       client.dispatch(
-        env.api.util.hydrate(
+        hydrate(
+          env.api,
           {
             version: 1,
             reducerPath: 'api',
@@ -915,7 +935,8 @@ describe('dehydrate and hydrate', () => {
       )
       let resolveServer!: (result: { data: Post }) => void
       client.dispatch(
-        env.api.util.hydrate(
+        hydrate(
+          env.api,
           {
             version: 1,
             reducerPath: 'api',
@@ -924,7 +945,7 @@ describe('dehydrate and hydrate', () => {
                 endpointName: 'getPost',
                 originalArgs: 1,
                 status: 'pending',
-                promise: new Promise((resolve) => {
+                promise: new Promise<{ data: Post }>((resolve) => {
                   resolveServer = resolve
                 }),
               },
@@ -959,7 +980,7 @@ describe('dehydrate and hydrate', () => {
         env.api.endpoints.getPost.initiate(1, { subscribe: false }),
       )
       client.dispatch(
-        env.api.util.hydrate(fulfilledEntry('server'), {
+        hydrate(env.api, fulfilledEntry('server'), {
           ignoreEarlierFetches: true,
         }),
       )
@@ -1001,7 +1022,7 @@ describe('dehydrate and hydrate', () => {
 
       const shouldReplaceEntry = vi.fn(() => true)
       client.dispatch(
-        env.api.util.hydrate(entryAt('older', cachedTime - 1000), {
+        hydrate(env.api, entryAt('older', cachedTime - 1000), {
           shouldReplaceEntry,
         }),
       )
@@ -1017,7 +1038,7 @@ describe('dehydrate and hydrate', () => {
       )
 
       client.dispatch(
-        env.api.util.hydrate(entryAt('newer', cachedTime + 1000), {
+        hydrate(env.api, entryAt('newer', cachedTime + 1000), {
           shouldReplaceEntry: () => false,
         }),
       )
@@ -1029,7 +1050,7 @@ describe('dehydrate and hydrate', () => {
       const client = env.makeStore()
       const shouldReplaceEntry = vi.fn(() => true)
       client.dispatch(
-        env.api.util.hydrate(entryAt('new', 1), { shouldReplaceEntry }),
+        hydrate(env.api, entryAt('new', 1), { shouldReplaceEntry }),
       )
       expect(entryOf(client, 1)?.data).toEqual(post(1, 'new'))
 
@@ -1040,7 +1061,7 @@ describe('dehydrate and hydrate', () => {
         }),
       )
       client.dispatch(
-        env.api.util.hydrate(entryAt('skipped', 2), { shouldReplaceEntry }),
+        hydrate(env.api, entryAt('skipped', 2), { shouldReplaceEntry }),
       )
       expect(shouldReplaceEntry).not.toHaveBeenCalled()
       expect(entryOf(client, 1)?.data).toEqual(post(1, 'new'))
@@ -1057,7 +1078,8 @@ describe('dehydrate and hydrate', () => {
       const before = entryOf(client, 1)!
 
       client.dispatch(
-        env.api.util.hydrate(
+        hydrate(
+          env.api,
           {
             version: 1,
             reducerPath: 'api',
@@ -1097,7 +1119,8 @@ describe('dehydrate and hydrate', () => {
       const client = env.makeStore()
       await fetchOnServer(env, client, 1, { data: post(1, 'client') })
       client.dispatch(
-        env.api.util.hydrate(
+        hydrate(
+          env.api,
           {
             version: 1,
             reducerPath: 'api',
@@ -1143,7 +1166,7 @@ describe('dehydrate and hydrate', () => {
     test('do not run by default', async () => {
       const env = setup()
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payloadFor()))
+      client.dispatch(hydrate(env.api, payloadFor()))
       await tick()
       await tick()
       expect(entryOf(client, 2)?.status).toBe('fulfilled')
@@ -1154,9 +1177,7 @@ describe('dehydrate and hydrate', () => {
     test('runLifecycles runs onCacheEntryAdded but not onQueryStarted', async () => {
       const env = setup()
       const client = env.makeStore()
-      client.dispatch(
-        env.api.util.hydrate(payloadFor(), { runLifecycles: true }),
-      )
+      client.dispatch(hydrate(env.api, payloadFor(), { runLifecycles: true }))
       await tick()
       await tick()
       expect(env.added).toEqual([
@@ -1176,7 +1197,7 @@ describe('dehydrate and hydrate', () => {
       data: unknown,
     ) =>
       store.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -1276,7 +1297,7 @@ describe('dehydrate and hydrate', () => {
       vi.useFakeTimers()
       const env = setup({ keepUnusedDataFor: 5 })
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload(1)))
+      client.dispatch(hydrate(env.api, payload(1)))
 
       vi.advanceTimersByTime(29_000)
       expect(entryOf(client, 1)).toBeDefined()
@@ -1288,7 +1309,7 @@ describe('dehydrate and hydrate', () => {
       vi.useFakeTimers()
       const env = setup({ keepUnusedDataFor: 60 })
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload(1)))
+      client.dispatch(hydrate(env.api, payload(1)))
 
       vi.advanceTimersByTime(59_000)
       expect(entryOf(client, 1)).toBeDefined()
@@ -1301,7 +1322,7 @@ describe('dehydrate and hydrate', () => {
       const env = setup({ keepUnusedDataFor: 5 })
       const client = env.makeStore()
       const options: HydrateOptions = { retainFor: 120 }
-      client.dispatch(env.api.util.hydrate(payload(1), options))
+      client.dispatch(hydrate(env.api, payload(1), options))
 
       vi.advanceTimersByTime(119_000)
       expect(entryOf(client, 1)).toBeDefined()
@@ -1313,7 +1334,7 @@ describe('dehydrate and hydrate', () => {
       vi.useFakeTimers()
       const env = setup({ keepUnusedDataFor: 5 })
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload(1)))
+      client.dispatch(hydrate(env.api, payload(1)))
       const sub = client.dispatch(env.api.endpoints.getPost.initiate(1))
 
       vi.advanceTimersByTime(60_000)
@@ -1328,7 +1349,7 @@ describe('dehydrate and hydrate', () => {
       const env = setup({ keepUnusedDataFor: 5 })
       const client = env.makeStore()
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -1355,7 +1376,7 @@ describe('dehydrate and hydrate', () => {
         env.api.endpoints.getPost.initiate(1, { subscribe: false }),
       )
       const payload = server.dispatch(
-        env.api.util.dehydrate({ includePending: true }),
+        dehydrate(env.api, { includePending: true }),
       )
       request.abort()
       await request
@@ -1365,7 +1386,7 @@ describe('dehydrate and hydrate', () => {
       await expect(entry.promise).rejects.toThrow()
 
       const client = env.makeStore()
-      client.dispatch(env.api.util.hydrate(payload))
+      client.dispatch(hydrate(env.api, payload))
       await tick()
       await tick()
       expect(entryOf(client, 1)).toBeUndefined()
@@ -1380,7 +1401,7 @@ describe('dehydrate and hydrate', () => {
       })
       const client = env.makeStore()
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -1401,7 +1422,7 @@ describe('dehydrate and hydrate', () => {
       const env = setup()
       const client = env.makeStore()
       client.dispatch(
-        env.api.util.hydrate({
+        hydrate(env.api, {
           version: 1,
           reducerPath: 'api',
           queries: [
@@ -1435,7 +1456,8 @@ describe('dehydrate and hydrate', () => {
       const env = setup()
       const client = env.makeStore()
       client.dispatch(
-        env.api.util.hydrate(
+        hydrate(
+          env.api,
           {
             version: 1,
             reducerPath: 'api',
@@ -1468,7 +1490,8 @@ describe('dehydrate and hydrate', () => {
         resolveStream = resolve
       })
       client.dispatch(
-        env.api.util.hydrate(
+        hydrate(
+          env.api,
           {
             version: 1,
             reducerPath: 'api',

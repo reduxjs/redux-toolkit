@@ -4,7 +4,7 @@
 import { setImmediate } from 'node:timers/promises'
 import { expect, test } from '@playwright/test'
 import { configureStore } from '@reduxjs/toolkit'
-import { createApi } from '@reduxjs/toolkit/query'
+import { createApi, dehydrate, hydrate } from '@reduxjs/toolkit/query'
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -58,9 +58,10 @@ for (const kind of ['fulfilled', 'pending', 'pending, then fails'] as const) {
       if (kind === 'fulfilled') await request
       const client = setup()
       client.store.dispatch(
-        client.api.util.hydrate(
+        hydrate(
+          client.api,
           server.store.dispatch(
-            server.api.util.dehydrate({ includePending: true }),
+            dehydrate(server.api, { includePending: true }),
           ),
           { runLifecycles, retainFor: 0 },
         ),

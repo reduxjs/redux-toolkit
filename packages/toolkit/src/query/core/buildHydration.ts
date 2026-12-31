@@ -3,15 +3,12 @@ import type {
   ThunkDispatch,
   UnknownAction,
 } from '@reduxjs/toolkit'
-import type { Api, ApiContext } from '../apiTypes'
+import type { Api, ApiLike } from '../apiTypes'
 import type { QueryReturnValue } from '../baseQueryTypes'
-import type { InternalSerializeQueryArgs } from '../defaultSerializeQueryArgs'
 import type {
-  AssertTagTypes,
   EndpointDefinitions,
   FullTagDescription,
   ResultDescription,
-  SchemaType,
 } from '../endpointDefinitions'
 import {
   calculateProvidedBy,
@@ -21,6 +18,8 @@ import {
 } from '../endpointDefinitions'
 import { HandledError } from '../HandledError'
 import { NamedSchemaError, shouldSkip } from '../standardSchema'
+import { noop } from '../utils/noop'
+import { getApiInternals } from './apiInternals'
 import type { InfiniteData, QueryCacheEntry, QuerySubState } from './apiState'
 import {
   STATUS_FULFILLED,
@@ -28,13 +27,11 @@ import {
   STATUS_REJECTED,
   STATUS_UNINITIALIZED,
 } from './apiState'
-import type { StartQueryActionCreatorOptions } from './buildInitiate'
 import {
   forceQueryFnSymbol,
   hydrateLifecyclesSymbol,
   startReasonSymbol,
 } from './buildInitiate'
-import type { StoreRuntime } from './buildMiddleware/runtime'
 import { findRunningRequest } from './buildMiddleware/runtime'
 import type { ProcessedHydratedEntry, SliceActions } from './buildSlice'
 import type {
@@ -44,6 +41,7 @@ import type {
   QueryThunkArg,
 } from './buildThunks'
 import { isThenable } from './buildThunks'
+import type { ApiEndpointQuery } from './module'
 
 /** The only payload version `hydrate` accepts. */
 export const DEHYDRATED_STATE_VERSION = 1
@@ -127,8 +125,8 @@ type AnyDehydratedQueryEntry = {
 )
 
 /**
- * The payload `api.util.dehydrate` returns and `api.util.hydrate` accepts.
- * It is plain data except for the promises of pending entries.
+ * The payload `dehydrate` returns and `hydrate` accepts. It is plain data
+ * except for the promises of pending entries.
  */
 export type DehydratedState<
   Definitions extends EndpointDefinitions = EndpointDefinitions,
@@ -144,7 +142,7 @@ export type DehydratedState<
  * such as a router context: `DehydratedStateFromApi<typeof api>`.
  */
 export type DehydratedStateFromApi<T> =
-  T extends Api<any, infer Definitions, infer ReducerPath, any>
+  T extends ApiLike<any, infer Definitions, infer ReducerPath, any, any>
     ? DehydratedState<Definitions, ReducerPath>
     : never
 
@@ -273,27 +271,19 @@ export type HydrateOptions<
 
 const DEFAULT_RETAIN_FOR = 30
 
-const noop = () => {}
-
 const redactedError = {
   name: 'RedactedError',
   message: 'Error redacted during dehydrate',
 }
 
-const isDev = () => process.env.NODE_ENV !== 'production'
-
 type HydrationDispatch = ThunkDispatch<unknown, unknown, UnknownAction>
 
 type QueryEntry = QuerySubState<any>
 
-type InitiateQuery = (
-  endpointName: string,
-  arg: unknown,
-  options: StartQueryActionCreatorOptions,
-) => ThunkAction<{ requestId: string }, unknown, unknown, UnknownAction>
+type AnyApi = Api<any, any, any, any>
 
 function defaultRedactError(error: unknown, entry: AnyDehydrateCandidate) {
-  if (isDev() && typeof window === 'undefined') {
+  if (process.env.NODE_ENV !== 'production' && typeof window === 'undefined') {
     console.error(
       `RTK Query: the error of "${entry.queryCacheKey}" was redacted during dehydrate. Pass \`redactError\` to send errors to the client. Original error:`,
       error,
@@ -350,144 +340,249 @@ function handled(promise: Promise<unknown>): { promise: Promise<unknown> } {
   promise.then(undefined, noop)
   return { promise }
 }
-function getEntryError(entry: unknown): string | undefined {
+
+function warn(message: string) {
+  console.warn(`RTK Query: ${message}`)
+}
+
+function isDehydratedEntry(entry: unknown) {
+  const e = (entry ?? {}) as Record<string, unknown>
+  return (
+    typeof e.endpointName === 'string' &&
+    (e.status === STATUS_FULFILLED
+      ? 'data' in e
+      : e.status === STATUS_REJECTED
+        ? 'error' in e
+        : e.status === STATUS_PENDING && isThenable(e.promise))
+  )
+}
+
+/** Only called in development, for an entry `isDehydratedEntry` rejects. */
+function describeEntryError(entry: unknown) {
   if (!entry || typeof entry !== 'object') return 'it is not an object'
-  const e = entry as Record<string, unknown>
-  if (typeof e.endpointName !== 'string')
-    return '`endpointName` is not a string'
-  switch (e.status) {
+  const { endpointName, status } = entry as Record<string, unknown>
+  if (typeof endpointName !== 'string') return '`endpointName` is not a string'
+  switch (status) {
     case STATUS_FULFILLED:
-      return 'data' in e ? undefined : 'a fulfilled entry has no `data`'
+      return 'a fulfilled entry has no `data`'
     case STATUS_REJECTED:
-      return 'error' in e ? undefined : 'a rejected entry has no `error`'
+      return 'a rejected entry has no `error`'
     case STATUS_PENDING:
-      return isThenable(e.promise)
-        ? undefined
-        : 'a pending entry has no `promise`'
+      return 'a pending entry has no `promise`'
     default:
       return '`status` is not "fulfilled", "rejected" or "pending"'
   }
 }
 
-export function buildHydration({
-  reducerPath,
-  context: { endpointDefinitions },
-  serializeQueryArgs,
-  assertTagType,
-  skipSchemaValidation: globalSkipSchemaValidation,
-  getRuntime,
-  selectQueryEntry,
-  sliceActions,
-  initiateQuery,
-}: {
-  reducerPath: string
-  context: ApiContext<EndpointDefinitions>
-  serializeQueryArgs: InternalSerializeQueryArgs
-  assertTagType: AssertTagTypes
-  skipSchemaValidation?: boolean | SchemaType[]
-  getRuntime: (dispatch: HydrationDispatch) => StoreRuntime | undefined
-  selectQueryEntry: (
-    state: unknown,
-    queryCacheKey: string,
-  ) => QueryEntry | undefined
-  sliceActions: Pick<SliceActions, 'queriesHydrated' | 'removeQueryResult'>
-  initiateQuery: InitiateQuery
-}) {
-  function dehydrate(
-    options: DehydrateOptions = {},
-  ): ThunkAction<AnyDehydratedState, unknown, unknown, UnknownAction> {
-    return (dispatch, getState) => {
-      const {
-        includePending = false,
-        redactError = defaultRedactError,
-        shouldDehydrateQuery,
-      } = options
-      const runtime = getRuntime(dispatch)
-      const state = getState() as Record<
-        string,
-        { queries?: Record<string, QueryEntry | undefined> } | undefined
-      >
-      const queries = state[reducerPath]?.queries ?? {}
-      const result: AnyDehydratedQueryEntry[] = []
+/** Only called in development, for a payload `hydrate` can't read. */
+function describePayloadError(
+  payload: AnyDehydratedState,
+  reducerPath: string,
+) {
+  if (!payload || typeof payload !== 'object')
+    return '`hydrate` was called without a dehydrated payload.'
+  if (payload.version !== DEHYDRATED_STATE_VERSION)
+    return `\`hydrate\` received a payload with version ${String(payload.version)}, but only version ${DEHYDRATED_STATE_VERSION} is supported. Nothing was hydrated.`
+  if (payload.reducerPath !== reducerPath)
+    return `\`hydrate\` received a payload for reducerPath "${String(payload.reducerPath)}", but this API uses "${reducerPath}". Nothing was hydrated.`
+  return '`hydrate` received a payload without a `queries` array.'
+}
 
-      for (const [queryCacheKey, entry] of Object.entries(queries)) {
-        if (!entry?.endpointName) continue
-        const { status, endpointName, originalArgs, startedTimeStamp } = entry
-        if (status !== STATUS_FULFILLED && status !== STATUS_REJECTED) {
-          if (status !== STATUS_PENDING || !includePending) continue
-        }
-        const candidate: AnyDehydrateCandidate = {
-          queryCacheKey,
-          endpointName,
-          originalArgs,
-          status,
-        }
-        if (shouldDehydrateQuery && !shouldDehydrateQuery(candidate)) continue
-        const base = { endpointName, originalArgs, startedTimeStamp }
+/**
+ * A thunk that writes the store's query cache entries for `api` out as a
+ * versioned payload for `hydrate`, for example to send server-fetched data
+ * to the client. Mutations, subscriptions and uninitialized entries are left
+ * out. Errors pass through `redactError`, which replaces them by default.
+ *
+ * `data` is the cached value after `transformResponse`. Cache keys are not
+ * written; the client computes them with its own `serializeQueryArgs`.
+ *
+ * @example
+ *
+ * ```ts
+ * const payload = store.dispatch(dehydrate(api, { includePending: true }))
+ * ```
+ */
+export function dehydrate<
+  Definitions extends EndpointDefinitions,
+  ReducerPath extends string,
+>(
+  api: ApiLike<any, Definitions, ReducerPath, any, any>,
+  // The callbacks are spelled out instead of using
+  // `DehydrateOptions<Definitions>`: TypeScript measures a generic alias as
+  // invariant here, and a variable typed as plain `DehydrateOptions` would
+  // not be accepted. The same applies to `hydrate`'s options.
+  options?: Omit<DehydrateOptions, 'redactError' | 'shouldDehydrateQuery'> & {
+    redactError?(
+      error: unknown,
+      entry: DehydrateCandidate<NoInfer<Definitions>>,
+    ): unknown
+    shouldDehydrateQuery?(
+      entry: DehydrateCandidate<NoInfer<Definitions>>,
+    ): boolean
+  },
+): ThunkAction<
+  DehydratedState<Definitions, ReducerPath>,
+  any,
+  any,
+  UnknownAction
+>
+export function dehydrate(
+  api: object,
+  options: DehydrateOptions = {},
+): ThunkAction<AnyDehydratedState, unknown, unknown, UnknownAction> {
+  const { reducerPath } = api as AnyApi
+  const { getRuntime, selectQueryEntry } = getApiInternals(api)
+  return (dispatch, getState) => {
+    const {
+      includePending = false,
+      redactError = defaultRedactError,
+      shouldDehydrateQuery,
+    } = options
+    const runtime = getRuntime(dispatch)
+    const state = getState() as Record<
+      string,
+      { queries?: Record<string, QueryEntry | undefined> } | undefined
+    >
+    const queries = state[reducerPath]?.queries ?? {}
+    const result: AnyDehydratedQueryEntry[] = []
 
-        if (status === STATUS_FULFILLED) {
-          result.push({
-            ...base,
-            status,
-            data: entry.data,
-            fulfilledTimeStamp: entry.fulfilledTimeStamp,
-          })
-        } else if (status === STATUS_REJECTED) {
-          result.push({
-            ...base,
-            status,
-            error: redactError(entry.error, candidate),
-            ...(entry.data !== undefined && { data: entry.data }),
-          })
-        } else {
-          // A pending entry restored from another store has no request here
-          const running =
-            runtime && findRunningRequest(runtime, queryCacheKey, entry)
-          if (!running) continue
-          const promise = running.outcome.then(
-            ({ state, removed }): DehydratedQueryResult => {
-              const settled = !removed && selectQueryEntry(state, queryCacheKey)
-              if (settled && settled.status === STATUS_FULFILLED) {
-                return { data: settled.data }
-              }
-              // A request aborted on the server is dropped on the client,
-              // like one removed before it settled
-              if (
-                settled &&
-                settled.status === STATUS_REJECTED &&
-                (settled.error as { name?: unknown } | undefined)?.name !==
-                  'AbortError'
-              ) {
-                return { error: redactError(settled.error, candidate) }
-              }
-              if (removed && isDev()) {
-                console.warn(
-                  `RTK Query: "${queryCacheKey}" was ${removed === 'reset' ? 'cleared by `resetApiState`' : 'removed'} after \`dehydrate\` and before its request settled, so the client will drop the entry and fetch it again. To send the result, wait for running queries (\`getRunningQueriesThunk\`) before removing entries or calling \`resetApiState\`.`,
-                )
-              }
-              throw new Error(
-                `RTK Query: the request for "${queryCacheKey}" was aborted before it settled.`,
-              )
-            },
-          )
-          // Readers still see the rejection; this only stops an unread
-          // promise from being reported as an unhandled rejection
-          promise.then(undefined, () => {})
-          result.push({ ...base, status, promise })
-        }
+    for (const [queryCacheKey, entry] of Object.entries(queries)) {
+      if (!entry?.endpointName) continue
+      const { status, endpointName, originalArgs, startedTimeStamp } = entry
+      if (status !== STATUS_FULFILLED && status !== STATUS_REJECTED) {
+        if (status !== STATUS_PENDING || !includePending) continue
       }
+      const candidate: AnyDehydrateCandidate = {
+        queryCacheKey,
+        endpointName,
+        originalArgs,
+        status,
+      }
+      if (shouldDehydrateQuery && !shouldDehydrateQuery(candidate)) continue
+      const base = { endpointName, originalArgs, startedTimeStamp }
 
-      return {
-        version: DEHYDRATED_STATE_VERSION,
-        reducerPath,
-        queries: result,
+      if (status === STATUS_FULFILLED) {
+        result.push({
+          ...base,
+          status,
+          data: entry.data,
+          fulfilledTimeStamp: entry.fulfilledTimeStamp,
+        })
+      } else if (status === STATUS_REJECTED) {
+        result.push({
+          ...base,
+          status,
+          error: redactError(entry.error, candidate),
+          ...(entry.data !== undefined && { data: entry.data }),
+        })
+      } else {
+        // A pending entry restored from another store has no request here
+        const running =
+          runtime && findRunningRequest(runtime, queryCacheKey, entry)
+        if (!running) continue
+        const promise = running.outcome.then(
+          ({ state, removed }): DehydratedQueryResult => {
+            const settled = !removed && selectQueryEntry(state, queryCacheKey)
+            if (settled && settled.status === STATUS_FULFILLED) {
+              return { data: settled.data }
+            }
+            // A request aborted on the server is dropped on the client,
+            // like one removed before it settled
+            if (
+              settled &&
+              settled.status === STATUS_REJECTED &&
+              (settled.error as { name?: unknown } | undefined)?.name !==
+                'AbortError'
+            ) {
+              return { error: redactError(settled.error, candidate) }
+            }
+            if (process.env.NODE_ENV !== 'production' && removed) {
+              console.warn(
+                `RTK Query: "${queryCacheKey}" was ${removed === 'reset' ? 'cleared by `resetApiState`' : 'removed'} after \`dehydrate\` and before its request settled, so the client will drop the entry and fetch it again. To send the result, wait for running queries (\`getRunningQueriesThunk\`) before removing entries or calling \`resetApiState\`.`,
+              )
+            }
+            throw new Error(
+              `RTK Query: the request for "${queryCacheKey}" was aborted before it settled.`,
+            )
+          },
+        )
+        // Readers still see the rejection; this only stops an unread
+        // promise from being reported as an unhandled rejection
+        promise.then(undefined, noop)
+        result.push({ ...base, status, promise })
       }
     }
-  }
 
-  function warn(message: string) {
-    if (isDev()) console.warn(`RTK Query: ${message}`)
+    return {
+      version: DEHYDRATED_STATE_VERSION,
+      reducerPath,
+      queries: result,
+    }
   }
+}
+
+/**
+ * A thunk that writes a payload from `dehydrate`, or one written by hand,
+ * into the cache of `api`. It can be dispatched many times with partial
+ * payloads, and hydrating the same entry twice changes nothing.
+ *
+ * An entry is skipped when the cache already has data at least as new, or
+ * when this client is running a request for it. `shouldReplaceEntry`,
+ * `ignoreEarlierFetches` and `keepRequestState` change those rules.
+ * Fulfilled and rejected entries are written in one batched action. Pending
+ * entries start a request that settles with their promise, which
+ * `getRunningQueryThunk` returns. `responseSchema` runs on hydrated data
+ * unless `skipSchemaValidation` skips it. `providesTags` runs on hydrated
+ * entries with `meta` set to `undefined`, because the payload does not carry
+ * the server's base query meta.
+ *
+ * A payload with an unknown `version` or another `reducerPath` is ignored
+ * with a warning in development.
+ *
+ * @example
+ *
+ * ```ts
+ * store.dispatch(hydrate(api, payload))
+ * ```
+ */
+export function hydrate<
+  Definitions extends EndpointDefinitions,
+  ReducerPath extends string,
+>(
+  api: ApiLike<any, Definitions, ReducerPath, any, any>,
+  payload: DehydratedState<NoInfer<Definitions>, NoInfer<ReducerPath>>,
+  options?: Omit<
+    HydrateOptions,
+    'shouldHydrateQuery' | 'shouldReplaceEntry'
+  > & {
+    shouldHydrateQuery?(
+      entry: DehydratedQueryEntry<NoInfer<Definitions>>,
+    ): boolean
+    shouldReplaceEntry?(
+      incoming: DehydratedQueryEntry<NoInfer<Definitions>>,
+      existing: QueryCacheEntry<any>,
+    ): boolean
+  },
+): ThunkAction<void, any, any, UnknownAction>
+export function hydrate(
+  api: object,
+  payload: AnyDehydratedState,
+  options?: HydrateOptions,
+): ThunkAction<void, unknown, unknown, UnknownAction> {
+  return buildHydrate(api as AnyApi)(payload, options)
+}
+
+function buildHydrate(api: AnyApi) {
+  const { reducerPath, internalActions: sliceActions } = api
+  const {
+    context: { endpointDefinitions },
+    serializeQueryArgs,
+    assertTagType,
+    skipSchemaValidation: globalSkipSchemaValidation,
+    getRuntime,
+    selectQueryEntry,
+  } = getApiInternals(api)
 
   /**
    * Validates hydrated data with `responseSchema`. Returns the validated data
@@ -620,24 +715,14 @@ export function buildHydration({
     options: HydrateOptions = {},
   ): ThunkAction<void, unknown, unknown, UnknownAction> {
     return (dispatch, getState) => {
-      if (!payload || typeof payload !== 'object') {
-        warn('`hydrate` was called without a dehydrated payload.')
-        return
-      }
-      if (payload.version !== DEHYDRATED_STATE_VERSION) {
-        warn(
-          `\`hydrate\` received a payload with version ${String(payload.version)}, but only version ${DEHYDRATED_STATE_VERSION} is supported. Nothing was hydrated.`,
-        )
-        return
-      }
-      if (payload.reducerPath !== reducerPath) {
-        warn(
-          `\`hydrate\` received a payload for reducerPath "${String(payload.reducerPath)}", but this API uses "${reducerPath}". Nothing was hydrated.`,
-        )
-        return
-      }
-      if (!Array.isArray(payload.queries)) {
-        warn('`hydrate` received a payload without a `queries` array.')
+      if (
+        payload?.version !== DEHYDRATED_STATE_VERSION ||
+        payload.reducerPath !== reducerPath ||
+        !Array.isArray(payload.queries)
+      ) {
+        if (process.env.NODE_ENV !== 'production') {
+          warn(describePayloadError(payload, reducerPath))
+        }
         return
       }
 
@@ -674,17 +759,22 @@ export function buildHydration({
       const seen = new Set<string>()
 
       for (const entry of payload.queries) {
-        const entryError = getEntryError(entry)
-        if (entryError) {
-          warn(`\`hydrate\` skipped an entry because ${entryError}.`)
+        if (!isDehydratedEntry(entry)) {
+          if (process.env.NODE_ENV !== 'production') {
+            warn(
+              `\`hydrate\` skipped an entry because ${describeEntryError(entry)}.`,
+            )
+          }
           continue
         }
         const { endpointName, originalArgs } = entry
         const endpointDefinition = endpointDefinitions[endpointName]
         if (!endpointDefinition || !isAnyQueryDefinition(endpointDefinition)) {
-          warn(
-            `\`hydrate\` skipped an entry for "${endpointName}", which is not a query endpoint of this API.`,
-          )
+          if (process.env.NODE_ENV !== 'production') {
+            warn(
+              `\`hydrate\` skipped an entry for "${endpointName}", which is not a query endpoint of this API.`,
+            )
+          }
           continue
         }
         if (shouldHydrateQuery && !shouldHydrateQuery(entry)) continue
@@ -768,9 +858,11 @@ export function buildHydration({
         if (status === STATUS_FULFILLED) {
           const validation = validate(endpointName, settled.data)
           if ('invalid' in validation) {
-            warn(
-              `\`hydrate\` skipped an entry for "${endpointName}" because its data is not infinite query data with \`pages\` and \`pageParams\` arrays of the same length.`,
-            )
+            if (process.env.NODE_ENV !== 'production') {
+              warn(
+                `\`hydrate\` skipped an entry for "${endpointName}" because its data is not infinite query data with \`pages\` and \`pageParams\` arrays of the same length.`,
+              )
+            }
             continue
           }
           seen.add(queryCacheKey)
@@ -901,7 +993,10 @@ export function buildHydration({
       )
     }
     write().then(undefined, (error) => {
-      if (isDev() && error instanceof NamedSchemaError) {
+      if (
+        process.env.NODE_ENV !== 'production' &&
+        error instanceof NamedSchemaError
+      ) {
         console.error(
           `RTK Query: \`hydrate\` dropped an entry for "${endpointName}" because its data failed \`responseSchema\` validation.`,
           error,
@@ -969,16 +1064,20 @@ export function buildHydration({
       return { data: validation.value }
     }
     const started = dispatch(
-      initiateQuery(endpointName, arg.originalArgs, {
-        subscribe: false,
-        forceRefetch: true,
-        retainFor,
-        [forceQueryFnSymbol]: forceQueryFn,
-        [startReasonSymbol]: 'hydrate',
-        [hydrateLifecyclesSymbol]: runLifecycles,
-      }),
+      (api.endpoints[endpointName] as ApiEndpointQuery<any, any>).initiate(
+        arg.originalArgs,
+        {
+          subscribe: false,
+          forceRefetch: true,
+          retainFor,
+          [forceQueryFnSymbol]: forceQueryFn,
+          [startReasonSymbol]: 'hydrate',
+          [hydrateLifecyclesSymbol]: runLifecycles,
+        },
+      ),
     )
     requestId = started.requestId
   }
-  return { dehydrate, hydrate }
+
+  return hydrate
 }

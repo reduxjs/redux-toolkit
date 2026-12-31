@@ -12,19 +12,23 @@ description: 'RTK Query > Usage > Hydration: moving cached query data between st
 
 ## Overview
 
-`api.util.dehydrate` copies the query cache of one store into a payload. `api.util.hydrate` writes that payload into the cache of another store. Together they let you:
+`dehydrate` copies the query cache of one store into a payload. `hydrate` writes that payload into the cache of another store. Together they let you:
 
 - fetch data on a server and have it already in the cache when the client renders
 - save the cache in the browser and restore it on the next visit
 - fill the cache from data that another backend wrote into the page
 
-Both are thunks, so you dispatch them:
+Import them from `@reduxjs/toolkit/query` or `@reduxjs/toolkit/query/react`, and pass your API as the first argument. Both return thunks, so you dispatch the result:
 
 ```ts no-transpile
-const payload = serverStore.dispatch(api.util.dehydrate())
+import { dehydrate, hydrate } from '@reduxjs/toolkit/query'
 
-clientStore.dispatch(api.util.hydrate(payload))
+const payload = serverStore.dispatch(dehydrate(api))
+
+clientStore.dispatch(hydrate(api, payload))
 ```
+
+Apps that don't import these functions don't include their code in the bundle.
 
 A hydrated entry behaves like one the client fetched itself. Hooks read it without sending a request, and refetching, tag invalidation and `updateQueryData` all work on it.
 
@@ -147,7 +151,7 @@ Add a component that hydrates during render:
 
 import { useMemo, type ReactNode } from 'react'
 import { useDispatch } from 'react-redux'
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { hydrate, type DehydratedStateFromApi } from '@reduxjs/toolkit/query'
 import { api } from '../lib/api'
 import type { AppDispatch } from '../lib/store'
 
@@ -161,7 +165,7 @@ export function HydrateApi({
   const dispatch = useDispatch<AppDispatch>()
   // Not an effect: this has to run before `children` render
   // highlight-next-line
-  useMemo(() => dispatch(api.util.hydrate(payload)), [dispatch, payload])
+  useMemo(() => dispatch(hydrate(api, payload)), [dispatch, payload])
   return children
 }
 ```
@@ -234,7 +238,7 @@ If you cache the fetch with `"use cache"`, take the timestamp inside the cached 
 Fetch and dehydrate in `getServerSideProps`:
 
 ```tsx no-transpile title="pages/posts/[id].tsx"
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { dehydrate, type DehydratedStateFromApi } from '@reduxjs/toolkit/query'
 import type { GetServerSideProps } from 'next'
 import { useRouter } from 'next/router'
 import { api } from '../../lib/api'
@@ -249,7 +253,7 @@ export const getServerSideProps: GetServerSideProps<Props> = async ({
   await store.dispatch(api.endpoints.getPost.initiate(Number(params?.id)))
 
   // highlight-start
-  const payload = store.dispatch(api.util.dehydrate())
+  const payload = store.dispatch(dehydrate(api))
   // Next.js throws on `undefined` in props, so remove those fields
   return { props: { payload: JSON.parse(JSON.stringify(payload)) } }
   // highlight-end
@@ -271,7 +275,7 @@ Hydrate in `_app.tsx`, above every page:
 import { useMemo, useState } from 'react'
 import type { AppProps } from 'next/app'
 import { Provider } from 'react-redux'
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { hydrate, type DehydratedStateFromApi } from '@reduxjs/toolkit/query'
 import { api } from '../lib/api'
 import { makeStore } from '../lib/store'
 
@@ -282,7 +286,7 @@ export default function App({ Component, pageProps }: AppProps<PageProps>) {
   const { payload, ...rest } = pageProps
   // highlight-start
   useMemo(() => {
-    if (payload) return store.dispatch(api.util.hydrate(payload))
+    if (payload) return store.dispatch(hydrate(api, payload))
   }, [store, payload])
   // highlight-end
 
@@ -302,7 +306,11 @@ TanStack Router has `dehydrate` and `hydrate` options. It calls `dehydrate` on t
 
 ```tsx no-transpile title="src/router.tsx"
 import { createRouter } from '@tanstack/react-router'
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import {
+  dehydrate,
+  hydrate,
+  type DehydratedStateFromApi,
+} from '@reduxjs/toolkit/query'
 import { Provider } from 'react-redux'
 import { api } from '../lib/api'
 import { makeStore } from '../lib/store'
@@ -317,12 +325,12 @@ export function getRouter() {
     context: { store },
     // highlight-start
     dehydrate: () => {
-      const payload: object = store.dispatch(api.util.dehydrate())
+      const payload: object = store.dispatch(dehydrate(api))
       return { rtkQuery: payload }
     },
     hydrate: ({ rtkQuery }) => {
       const payload = rtkQuery as DehydratedStateFromApi<typeof api>
-      store.dispatch(api.util.hydrate(payload))
+      store.dispatch(hydrate(api, payload))
     },
     // highlight-end
     Wrap: ({ children }) => <Provider store={store}>{children}</Provider>,
@@ -396,7 +404,11 @@ createRoot(document.getElementById('root')!).render(
 ```
 
 ```ts no-transpile title="src/persistCache.ts"
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import {
+  dehydrate,
+  hydrate,
+  type DehydratedStateFromApi,
+} from '@reduxjs/toolkit/query'
 import { api } from '../lib/api'
 import type { AppStore } from '../lib/store'
 
@@ -410,7 +422,7 @@ export function restoreCache(store: AppStore) {
     if (!saved) return
     const payload: DehydratedStateFromApi<typeof api> = JSON.parse(saved)
     store.dispatch(
-      api.util.hydrate(payload, {
+      hydrate(api, payload, {
         // Keep entries that no component has read yet for 10 minutes
         retainFor: 600,
         shouldHydrateQuery: (entry) =>
@@ -431,7 +443,7 @@ export function saveCacheOnChange(store: AppStore) {
     timer ??= setTimeout(() => {
       timer = undefined
       const payload = store.dispatch(
-        api.util.dehydrate({
+        dehydrate(api, {
           shouldDehydrateQuery: (entry) => entry.status === 'fulfilled',
         }),
       )
@@ -460,7 +472,7 @@ If your storage is asynchronous, such as IndexedDB, wait for it before calling `
 By default you wait for every query before sending the page. With `includePending: true`, `dehydrate` also includes queries that are still running, each with a promise for its result. The client joins that request instead of sending its own.
 
 ```ts no-transpile
-const payload = store.dispatch(api.util.dehydrate({ includePending: true }))
+const payload = store.dispatch(dehydrate(api, { includePending: true }))
 ```
 
 This needs a transport that can send promises. React Server Components and TanStack Start can. JSON can't, so it doesn't work with the Next.js Pages Router or `localStorage`.
@@ -602,7 +614,7 @@ If the backend puts the JSON in the HTML, use a script tag that the browser does
 ```
 
 ```ts no-transpile title="src/hydrateFromPage.ts"
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import { hydrate, type DehydratedStateFromApi } from '@reduxjs/toolkit/query'
 import { api } from '../lib/api'
 import type { AppStore } from '../lib/store'
 
@@ -611,7 +623,7 @@ export function hydrateFromPage(store: AppStore) {
   const json = document.getElementById('rtk-query-data')?.textContent
   if (!json) return
   const payload: DehydratedStateFromApi<typeof api> = JSON.parse(json)
-  store.dispatch(api.util.hydrate(payload))
+  store.dispatch(hydrate(api, payload))
 }
 ```
 
@@ -628,7 +640,7 @@ In TypeScript, `DehydratedStateFromApi<typeof api>` checks each entry's `origina
 In development, the server logs the original error. To send something more useful, pass `redactError`:
 
 ```ts no-transpile
-api.util.dehydrate({
+dehydrate(api, {
   redactError: () => ({ message: 'Something went wrong. Please try again.' }),
 })
 ```
@@ -646,7 +658,7 @@ What happens next depends on the hook that reads the failed entry:
 To retry after `useSuspenseQuery` throws, dispatch [`api.util.resetQueryError`](../api/created-api/api-slice-utils.mdx#resetqueryerror) from the error boundary's reset handler. To have the client fetch instead of showing the error, leave failed entries out:
 
 ```ts no-transpile
-api.util.dehydrate({
+dehydrate(api, {
   shouldDehydrateQuery: (entry) => entry.status !== 'rejected',
 })
 ```
@@ -681,8 +693,11 @@ The age is measured from the entry's `fulfilledTimeStamp`, which is when the _se
 To keep the longer list, compare the number of pages:
 
 ```ts no-transpile title="lib/hydrateFeed.ts"
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
-import { QueryStatus } from '@reduxjs/toolkit/query'
+import {
+  QueryStatus,
+  hydrate,
+  type DehydratedStateFromApi,
+} from '@reduxjs/toolkit/query'
 import type { feedApi } from './feedApi'
 
 type FeedApi = typeof feedApi
@@ -691,7 +706,7 @@ export const hydrateFeed = (
   api: FeedApi,
   payload: DehydratedStateFromApi<FeedApi>,
 ) =>
-  api.util.hydrate(payload, {
+  hydrate(api, payload, {
     shouldReplaceEntry(incoming, existing) {
       const incomingTime =
         (incoming.status === 'fulfilled'
@@ -742,7 +757,7 @@ Check these in order:
 
 ## Options reference
 
-### `dehydrate(options?)`
+### `dehydrate(api, options?)`
 
 | Option                        | Default                | Description                                                                                                                       |
 | ----------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -750,7 +765,7 @@ Check these in order:
 | `redactError(error, entry)`   | Writes a generic error | Returns the value to send in place of each error, including errors from pending queries that fail later.                          |
 | `shouldDehydrateQuery(entry)` | Includes every entry   | Return `false` to leave an entry out. `entry` has `endpointName`, `originalArgs`, `queryCacheKey` and `status`, but not the data. |
 
-### `hydrate(payload, options?)`
+### `hydrate(api, payload, options?)`
 
 | Option                                   | Default              | Description                                                                                                                                                                                    |
 | ---------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

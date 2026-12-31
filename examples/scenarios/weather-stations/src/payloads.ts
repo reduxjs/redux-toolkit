@@ -1,4 +1,8 @@
-import type { DehydratedStateFromApi } from '@reduxjs/toolkit/query'
+import {
+  dehydrate,
+  hydrate,
+  type DehydratedStateFromApi,
+} from '@reduxjs/toolkit/query'
 import { accountsApi } from './services/accountsApi'
 import { stationsApi } from './services/stationsApi'
 import type { AppStore } from './store'
@@ -12,14 +16,14 @@ export type PageProps = { payloads?: Payloads }
 
 export function dehydrateAll(store: AppStore): Payloads {
   const payloads: Payloads = {
-    stations: store.dispatch(stationsApi.util.dehydrate()),
-    accounts: store.dispatch(accountsApi.util.dehydrate()),
+    stations: store.dispatch(dehydrate(stationsApi)),
+    accounts: store.dispatch(dehydrate(accountsApi)),
   }
   // Next rejects `undefined` in props
   return JSON.parse(JSON.stringify(payloads))
 }
 
 export function hydrateAll(store: AppStore, payloads: Payloads) {
-  store.dispatch(stationsApi.util.hydrate(payloads.stations))
-  store.dispatch(accountsApi.util.hydrate(payloads.accounts))
+  store.dispatch(hydrate(stationsApi, payloads.stations))
+  store.dispatch(hydrate(accountsApi, payloads.accounts))
 }

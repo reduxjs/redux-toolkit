@@ -4,6 +4,8 @@ import {
   createApi,
   fakeBaseQuery,
   useReadQuery,
+  dehydrate,
+  hydrate,
 } from '@reduxjs/toolkit/query/react'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
@@ -172,9 +174,7 @@ describe.each([
       const Page = t.pages[pageName]
       t.server.dispatch(t.api.endpoints.getPost.initiate(1))
       await t.settle('server', { data: 'from server' })
-      t.client.dispatch(
-        t.api.util.hydrate(t.server.dispatch(t.api.util.dehydrate())),
-      )
+      t.client.dispatch(hydrate(t.api, t.server.dispatch(dehydrate(t.api))))
       await t.renderPage(
         strict ? (
           <StrictMode>
@@ -195,8 +195,9 @@ describe.each([
     const Page = t.pages[pageName]
     t.server.dispatch(t.api.endpoints.getPost.initiate(1))
     t.client.dispatch(
-      t.api.util.hydrate(
-        t.server.dispatch(t.api.util.dehydrate({ includePending: true })),
+      hydrate(
+        t.api,
+        t.server.dispatch(dehydrate(t.api, { includePending: true })),
       ),
     )
     await t.renderPage(<Page />)
@@ -211,8 +212,9 @@ describe.each([
     const Page = t.pages[pageName]
     t.server.dispatch(t.api.endpoints.getPost.initiate(1))
     t.client.dispatch(
-      t.api.util.hydrate(
-        t.server.dispatch(t.api.util.dehydrate({ includePending: true })),
+      hydrate(
+        t.api,
+        t.server.dispatch(dehydrate(t.api, { includePending: true })),
       ),
     )
     await t.renderPage(<Page />)
@@ -234,9 +236,7 @@ describe('hydrating a failed entry before the first render', () => {
     const t = setup()
     t.server.dispatch(t.api.endpoints.getPost.initiate(1))
     await t.settle('server', { error: { message: 'secret' } })
-    t.client.dispatch(
-      t.api.util.hydrate(t.server.dispatch(t.api.util.dehydrate())),
-    )
+    t.client.dispatch(hydrate(t.api, t.server.dispatch(dehydrate(t.api))))
     return t
   }
 
@@ -274,10 +274,10 @@ describe.each([
     const Page = t.pages[pageName]
     t.server.dispatch(t.api.endpoints.getPost.initiate(1))
     await t.settle('server', { data: 'from server' })
-    const payload = t.server.dispatch(t.api.util.dehydrate())
+    const payload = t.server.dispatch(dehydrate(t.api))
     function LateHydration({ children }: { children: ReactNode }) {
       useEffect(() => {
-        t.client.dispatch(t.api.util.hydrate(payload))
+        t.client.dispatch(hydrate(t.api, payload))
       }, [])
       return children
     }
@@ -299,8 +299,9 @@ describe.each([
     await t.renderPage(<Page />)
     await act(async () => {
       t.client.dispatch(
-        t.api.util.hydrate(
-          t.server.dispatch(t.api.util.dehydrate({ includePending: true })),
+        hydrate(
+          t.api,
+          t.server.dispatch(dehydrate(t.api, { includePending: true })),
         ),
       )
     })
@@ -316,9 +317,9 @@ describe.each([
     const Page = t.pages[pageName]
     t.server.dispatch(t.api.endpoints.getPost.initiate(1))
     await t.settle('server', { data: 'from server' })
-    const payload = t.server.dispatch(t.api.util.dehydrate())
+    const payload = t.server.dispatch(dehydrate(t.api))
     function RenderHydration({ children }: { children: ReactNode }) {
-      useState(() => t.client.dispatch(t.api.util.hydrate(payload)))
+      useState(() => t.client.dispatch(hydrate(t.api, payload)))
       return children
     }
     await t.renderPage(
@@ -337,9 +338,7 @@ test('hydrated infinite query entries show without a client request', async () =
     t.server.dispatch(t.api.endpoints.getFeed.initiate(1))
     if (!includePending) await t.settle('server', { data: 'server page' })
     t.client.dispatch(
-      t.api.util.hydrate(
-        t.server.dispatch(t.api.util.dehydrate({ includePending })),
-      ),
+      hydrate(t.api, t.server.dispatch(dehydrate(t.api, { includePending }))),
     )
     await t.renderPage(<t.pages.FeedPage />)
     if (includePending) await t.settle('server', { data: 'server page' })
