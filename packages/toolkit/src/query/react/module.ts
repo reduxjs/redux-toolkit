@@ -117,6 +117,7 @@ export interface ReactHooksModuleOptions {
    * @example
    *
    * ```ts
+   * import { immerAdapterWithPatches } from '@reduxjs/toolkit'
    * import {
    *   buildCreateApi,
    *   coreModule,
