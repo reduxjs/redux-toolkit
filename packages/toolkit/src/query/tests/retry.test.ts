@@ -377,6 +377,51 @@ describe('configuration', () => {
     expect(baseBaseQuery).toHaveBeenCalledTimes(9)
   })
 
+  test('passes the failed result to backoff for handled errors, undefined for thrown errors', async () => {
+    const backoff = vi.fn(async () => {})
+    const baseBaseQuery = vi.fn<BaseQueryFn>()
+    baseBaseQuery
+      .mockResolvedValueOnce({
+        error: { status: 429, data: 'slow down' },
+        meta: { response: { headers: new Headers({ 'retry-after': '2' }) } },
+      })
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue({ data: { success: true } })
+
+    const baseQuery = retry(baseBaseQuery, { maxRetries: 5, backoff })
+    const api = createApi({
+      baseQuery,
+      endpoints: (build) => ({
+        q1: build.query({
+          query: () => {},
+        }),
+      }),
+    })
+    const storeRef = setupApiStore(api, undefined, {
+      withoutTestLifecycles: true,
+    })
+    storeRef.store.dispatch(api.endpoints.q1.initiate({}))
+    await loopTimers()
+
+    expect(backoff).toHaveBeenCalledTimes(2)
+    const [attempt1, maxRetries1, signal1, result1] = backoff.mock.calls[0] as any
+    expect(attempt1).toBe(1)
+    expect(maxRetries1).toBe(5)
+    expect(signal1).toBeInstanceOf(AbortSignal)
+    expect(result1).toMatchObject({
+      error: { status: 429, data: 'slow down' },
+    })
+    const firstHeaders = (result1 as { meta?: { response?: { headers?: Headers } } })
+      .meta?.response?.headers
+    expect(firstHeaders?.get('retry-after')).toBe('2')
+
+    const [attempt2, maxRetries2, signal2, result2] = backoff.mock.calls[1] as any
+    expect(attempt2).toBe(2)
+    expect(maxRetries2).toBe(5)
+    expect(signal2).toBeInstanceOf(AbortSignal)
+    expect(result2).toBeUndefined()
+  })
+
   test('accepts a custom retryCondition fn', async () => {
     const baseBaseQuery = vi.fn<BaseQueryFn>()
     baseBaseQuery.mockResolvedValue({ error: 'rejected' })
