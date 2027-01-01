@@ -62,6 +62,14 @@ export const buildPollingHandler: InternalHandlerBuilder = ({
   }
 
   const handler: ApiMiddlewareInternalHandler = (action, mwApi) => {
+    if (api.internalActions.queryResultPatched.match(action)) {
+      updatePollingAfterCacheWrite(action.payload.queryCacheKey, mwApi)
+    } else if (api.internalActions.cacheEntriesUpserted.match(action)) {
+      for (const { queryDescription } of action.payload) {
+        updatePollingAfterCacheWrite(queryDescription.queryCacheKey, mwApi)
+      }
+    }
+
     if (
       api.internalActions.updateSubscriptionOptions.match(action) ||
       api.internalActions.unsubscribeQueryResult.match(action)
@@ -81,6 +89,22 @@ export const buildPollingHandler: InternalHandlerBuilder = ({
       (queryThunk.rejected.match(action) && !action.meta.condition)
     ) {
       startNextPoll(action.meta.arg, mwApi)
+    }
+  }
+
+  function updatePollingAfterCacheWrite(
+    queryCacheKey: QueryCacheKey,
+    api: SubMiddlewareApi,
+  ) {
+    const subscribers = getSubscribers(queryCacheKey)
+    if (!subscribers) return
+
+    for (const { pollingInterval } of subscribers.values()) {
+      if (typeof pollingInterval === 'function') {
+        // A cache write can stop a poll that is already due this tick.
+        updatePollingInterval({ queryCacheKey }, api)
+        return
+      }
     }
   }
 
