@@ -117,6 +117,7 @@ export type BuildInitiateApiEndpointMutation<
 }
 
 export const forceQueryFnSymbol = Symbol('forceQueryFn')
+export const ignoreEarlierFetchesSymbol = Symbol('ignoreEarlierFetches')
 export const isUpsertQuery = (arg: QueryThunkArg) =>
   typeof arg[forceQueryFnSymbol] === 'function'
 
@@ -140,6 +141,7 @@ export type StartQueryActionCreatorOptions = {
    */
   retainFor?: number
   [forceQueryFnSymbol]?: () => MaybePromise<QueryReturnValue>
+  [ignoreEarlierFetchesSymbol]?: boolean
   [startReasonSymbol]?: QueryStartReason
 }
 
