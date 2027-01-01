@@ -30,6 +30,11 @@ paths:
       operationId: setExample
 components:
   schemas:
+    Envelope:
+      type: object
+      properties:
+        child:
+          $ref: '#/components/schemas/ExampleSchema'
     ExampleSchema:
       description: ''
       required:
