@@ -10,6 +10,9 @@ export const assertFunction: (
   }
 }
 
+// Timers longer than 2^31-1 ms overflow and fire after 1ms
+export const MAX_TIMER_DELAY = 2_147_483_647
+
 export const noop = () => {}
 
 export const catchRejection = <T>(
