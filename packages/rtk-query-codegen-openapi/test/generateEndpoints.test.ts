@@ -666,6 +666,29 @@ describe('import paths', () => {
   });
 });
 
+describe('prettier config', () => {
+  const projectDir = path.join(tmpDir, 'prettier-project');
+
+  afterEach(async () => {
+    await rimraf(projectDir);
+  });
+
+  test('should format `outputFile` with the closest config file', async () => {
+    await fs.mkdir(projectDir, { recursive: true });
+    await fs.writeFile(path.join(projectDir, '.prettierrc'), JSON.stringify({ semi: false, singleQuote: true }));
+
+    const outputFile = path.join(projectDir, 'out.ts');
+    await generateEndpoints({
+      apiFile: './fixtures/emptyApi.ts',
+      outputFile,
+      schemaFile: resolve(__dirname, 'fixtures/petstore.json'),
+      filterEndpoints: [],
+    });
+
+    expect(await fs.readFile(outputFile, 'utf8')).toContain("import { api } from '../../../fixtures/emptyApi'\n");
+  });
+});
+
 describe('yaml parsing', () => {
   it('should parse a yaml schema from a URL', async () => {
     const result = await generateEndpoints({

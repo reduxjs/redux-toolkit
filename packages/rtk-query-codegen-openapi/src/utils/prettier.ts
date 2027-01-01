@@ -31,9 +31,8 @@ const EXTENSION_TO_PARSER: Record<string, BuiltInParserName> = {
  *
  * The parser is chosen from {@linkcode filePath}'s extension; when no path
  * is given the content is parsed as TypeScript and no config is resolved
- * unless {@linkcode prettierConfigFile} names one. Config resolution is
- * anchored at the current working directory rather than at
- * {@linkcode filePath}, and `.editorconfig` is only consulted when no
+ * unless {@linkcode prettierConfigFile} names one. Config resolution starts
+ * at {@linkcode filePath}, and `.editorconfig` is only consulted when no
  * explicit config file was supplied.
  *
  * @param filePath - The path the content will be written to, or `null` to format it as TypeScript without resolving a config from a path.
@@ -52,7 +51,7 @@ export async function prettify(filePath: string | null, content: string, prettie
   if (filePath) {
     const fileExtension = path.extname(filePath).slice(1);
     parser = EXTENSION_TO_PARSER[fileExtension];
-    config = await prettier.resolveConfig(process.cwd(), {
+    config = await prettier.resolveConfig(filePath, {
       useCache: true,
       editorconfig: !prettierConfigFile,
       config: prettierConfigFile,
