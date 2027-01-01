@@ -1,4 +1,8 @@
-import { createCoreStateAdapter, removeIdsFromState } from './entity_core'
+import {
+  createCoreStateAdapter,
+  getRenamedIds,
+  removeIdsFromState,
+} from './entity_core'
 import type {
   IdSelector,
   Comparer,
@@ -99,7 +103,7 @@ export function createSortedStateAdapter<T, Id extends EntityId>(
       // below skips their IDs.
       const ids: Iterable<Id> =
         Object.keys(renamed).length > 0
-          ? new Set(currentIds.map((id) => renamed[id] ?? id))
+          ? getRenamedIds(state, renamed, selectId)
           : currentIds
 
       let sortedEntities: T[] = []

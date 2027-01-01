@@ -459,6 +459,24 @@ describe('entity adapter shared core', () => {
         [5, '1'],
       ],
       [
+        'updateOne onto an existing numeric ID using a string',
+        adapter.updateOne(existing, { id: 5, changes: { id: '1' } }),
+        ['1'],
+      ],
+      [
+        'updateOne onto an earlier ID using a string',
+        adapter.updateOne(existing, { id: 1, changes: { id: '5' } }),
+        ['5'],
+      ],
+      [
+        'updateMany onto the same key with different ID types',
+        adapter.updateMany(existing, [
+          { id: 1, changes: { id: '2' } },
+          { id: 5, changes: { id: 2 } },
+        ]),
+        [2],
+      ],
+      [
         'updateOne that keeps the ID',
         adapter.updateOne(existing, { id: '1', changes: { order: 3 } }),
         [5, 1],
