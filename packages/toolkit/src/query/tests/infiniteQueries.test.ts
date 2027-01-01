@@ -2380,6 +2380,239 @@ describe('infinite query page fetching and refetching', () => {
     first.unsubscribe()
   })
 
+  describe('cache updates made while a page is loading', () => {
+    // Caches the given pages, then starts a page fetch that waits for `finish`
+    const startPageFetch = async (
+      pageParams: number[],
+      direction: 'forward' | 'backward',
+      maxPages?: number,
+    ) => {
+      let finish = noop
+      const result = makeInfiniteApi({
+        maxPages,
+        waitForPage: () =>
+          new Promise<void>((resolve) => {
+            finish = resolve
+          }),
+      })
+      const { api, store } = result
+      await store.dispatch(
+        api.util.upsertQueryData('pages', 'x', {
+          pages: pageParams.map((page) => ({ page, hit: 0 })),
+          pageParams,
+        }),
+      )
+      const promise = store.dispatch(
+        api.endpoints.pages.initiate('x', { direction }),
+      )
+      const setHit = (index: number, hit: number) =>
+        store.dispatch(
+          api.util.updateQueryData('pages', 'x', (draft) => {
+            draft.pages[index].hit = hit
+          }),
+        )
+      const finishFetch = async () => {
+        finish()
+        await promise
+        promise.unsubscribe()
+      }
+      return { ...result, setHit, finishFetch }
+    }
+
+    test('fetching the next page keeps an update to a cached page', async () => {
+      const { setHit, finishFetch, getPages, getPageParams } =
+        await startPageFetch([0, 1], 'forward')
+
+      setHit(0, 50)
+      await finishFetch()
+
+      expect(getPages()).toEqual([
+        { page: 0, hit: 50 },
+        { page: 1, hit: 0 },
+        { page: 2, hit: 1 },
+      ])
+      expect(getPageParams()).toEqual([0, 1, 2])
+    })
+
+    test('fetching the previous page keeps an update to a cached page', async () => {
+      const { setHit, finishFetch, getPages, getPageParams } =
+        await startPageFetch([1, 2], 'backward')
+
+      setHit(1, 50)
+      await finishFetch()
+
+      expect(getPages()).toEqual([
+        { page: 0, hit: 1 },
+        { page: 1, hit: 0 },
+        { page: 2, hit: 50 },
+      ])
+      expect(getPageParams()).toEqual([0, 1, 2])
+    })
+
+    test('an optimistic update undone during the fetch stays undone', async () => {
+      const { api, store, getPages } = makeInfiniteApi()
+      const first = store.dispatch(api.endpoints.pages.initiate('x'))
+      await first
+      const patch = store.dispatch(
+        api.util.updateQueryData('pages', 'x', (draft) => {
+          draft.pages[0].hit = 50
+        }),
+      )
+
+      const next = store.dispatch(
+        api.endpoints.pages.initiate('x', { direction: 'forward' }),
+      )
+      patch.undo()
+      await next
+
+      expect(getPages()).toEqual([
+        { page: 0, hit: 1 },
+        { page: 1, hit: 2 },
+      ])
+      next.unsubscribe()
+      first.unsubscribe()
+    })
+
+    test('maxPages still drops the page at the other end', async () => {
+      const { setHit, finishFetch, getPages, getPageParams } =
+        await startPageFetch([0, 1], 'forward', 2)
+
+      setHit(1, 50)
+      await finishFetch()
+
+      expect(getPages()).toEqual([
+        { page: 1, hit: 50 },
+        { page: 2, hit: 1 },
+      ])
+      expect(getPageParams()).toEqual([1, 2])
+    })
+
+    test('the new page is added to pages upserted during the fetch', async () => {
+      const { api, store, finishFetch, getPages, getPageParams } =
+        await startPageFetch([0, 1], 'forward')
+
+      store.dispatch(
+        api.util.upsertQueryEntries([
+          {
+            endpointName: 'pages',
+            arg: 'x',
+            value: { pages: [{ page: 1, hit: 50 }], pageParams: [1] },
+          },
+        ]),
+      )
+      await finishFetch()
+
+      expect(getPages()).toEqual([
+        { page: 1, hit: 50 },
+        { page: 2, hit: 1 },
+      ])
+      expect(getPageParams()).toEqual([1, 2])
+    })
+
+    test.each(['forward', 'backward'] as const)(
+      'a %s fetch keeps its original pages if a page was removed without its param',
+      async (direction) => {
+        const { api, store, finishFetch, getPages, getPageParams } =
+          await startPageFetch([1, 2], direction)
+
+        store.dispatch(
+          api.util.updateQueryData('pages', 'x', (draft) => {
+            if (direction === 'forward') draft.pages.pop()
+            else draft.pages.shift()
+          }),
+        )
+        await finishFetch()
+
+        const expected = direction === 'forward' ? [1, 2, 3] : [0, 1, 2]
+        expect(getPages().map((p) => p.page)).toEqual(expected)
+        expect(getPageParams()).toEqual(expected)
+      },
+    )
+
+    test('an update that clones object page params is kept', async () => {
+      let finish = noop
+      const api = createApi({
+        baseQuery: fakeBaseQuery(),
+        endpoints: (build) => ({
+          pages: build.infiniteQuery<string, void, { offset: number }>({
+            infiniteQueryOptions: {
+              initialPageParam: { offset: 0 },
+              getNextPageParam: (_lastPage, _allPages, { offset }) => ({
+                offset: offset + 1,
+              }),
+            },
+            async queryFn({ pageParam }) {
+              await new Promise<void>((resolve) => {
+                finish = resolve
+              })
+              return { data: `page ${pageParam.offset}` }
+            },
+          }),
+        }),
+      })
+      const { store } = setupApiStore(api, undefined, {
+        withoutTestLifecycles: true,
+      })
+      await store.dispatch(
+        api.util.upsertQueryData('pages', undefined, {
+          pages: ['page 0', 'page 1'],
+          pageParams: [{ offset: 0 }, { offset: 1 }],
+        }),
+      )
+
+      const promise = store.dispatch(
+        api.endpoints.pages.initiate(undefined, { direction: 'forward' }),
+      )
+      store.dispatch(
+        api.util.updateQueryData('pages', undefined, (draft) => {
+          draft.pages = draft.pages.slice(1)
+          draft.pageParams = draft.pageParams.slice(1)
+        }),
+      )
+      finish()
+      const { data } = await promise
+
+      expect(data).toEqual({
+        pages: ['page 1', 'page 2'],
+        pageParams: [{ offset: 1 }, { offset: 2 }],
+      })
+      promise.unsubscribe()
+    })
+
+    test.each([
+      ['no longer end with the same page', [0]],
+      ['were emptied', []],
+    ])(
+      'the fetch keeps its original pages if the cached pages %s',
+      async (_, pageParams: number[]) => {
+        const { api, store, finishFetch, getPages, getPageParams } =
+          await startPageFetch([0, 1], 'forward')
+
+        store.dispatch(
+          api.util.upsertQueryEntries([
+            {
+              endpointName: 'pages',
+              arg: 'x',
+              value: {
+                pages: pageParams.map((page) => ({ page, hit: 50 })),
+                pageParams,
+              },
+            },
+          ]),
+        )
+        await finishFetch()
+
+        // Adding page 2 after page 0 would leave a gap
+        expect(getPages()).toEqual([
+          { page: 0, hit: 0 },
+          { page: 1, hit: 0 },
+          { page: 2, hit: 1 },
+        ])
+        expect(getPageParams()).toEqual([0, 1, 2])
+      },
+    )
+  })
+
   test('an error thrown by getNextPageParam on a page fetch is logged and rejects unwrap()', async () => {
     const { api, store, requestedParams, getNextPageParam } = makeInfiniteApi()
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(noop)

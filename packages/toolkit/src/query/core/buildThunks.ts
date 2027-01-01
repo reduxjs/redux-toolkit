@@ -41,6 +41,7 @@ import {
 } from '../endpointDefinitions'
 import { HandledError } from '../HandledError'
 import type { MaybePromise, UnwrapPromise } from '../tsHelpers'
+import { copyWithStructuralSharing } from '../utils/copyWithStructuralSharing'
 import { noop } from '../utils/noop'
 import { skipToken } from '../utils/skipToken'
 import type {
@@ -691,8 +692,36 @@ export function buildThunks<
 
       let finalQueryReturnValue: QueryReturnValue
 
+      // The cache entry can be updated while a page is loading. Returns the
+      // current pages, so the new page does not overwrite those updates, unless
+      // they no longer have the page that the new one was requested next to.
+      const getLatestPages = (
+        data: InfiniteData<unknown, unknown>,
+        previous: boolean,
+      ): InfiniteData<unknown, unknown> => {
+        const latest = selectors.selectQueryEntry(
+          getState(),
+          (arg as QueryThunkArg).queryCacheKey,
+        )?.data as InfiniteData<unknown, unknown> | undefined
+        if (
+          !latest?.pages.length ||
+          latest.pages.length !== latest.pageParams.length
+        ) {
+          return data
+        }
+        const getEdgeParam = ({ pageParams }: InfiniteData<unknown, unknown>) =>
+          pageParams[previous ? 0 : pageParams.length - 1]
+        const edgeParam = getEdgeParam(data)
+        // Page params can be objects, which cache updates may have cloned
+        return copyWithStructuralSharing(edgeParam, getEdgeParam(latest)) ===
+          edgeParam
+          ? latest
+          : data
+      }
+
       // Infinite query wrapper, which executes the request and returns
-      // the InfiniteData `{pages, pageParams}` structure
+      // the InfiniteData `{pages, pageParams}` structure.
+      // `previous` is only set when adding a page to the cached ones.
       const fetchPage = async (
         data: InfiniteData<unknown, unknown>,
         param: unknown,
@@ -713,11 +742,13 @@ export function buildThunks<
         const pageResponse = await executeRequest(finalQueryArg)
 
         const addTo = previous ? addToStart : addToEnd
+        const { pages, pageParams } =
+          previous === undefined ? data : getLatestPages(data, previous)
 
         return {
           data: {
-            pages: addTo(data.pages, pageResponse.data, maxPages),
-            pageParams: addTo(data.pageParams, param, maxPages),
+            pages: addTo(pages, pageResponse.data, maxPages),
+            pageParams: addTo(pageParams, param, maxPages),
           },
           meta: pageResponse.meta,
         }
