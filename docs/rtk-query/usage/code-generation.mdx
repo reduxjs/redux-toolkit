@@ -334,6 +334,8 @@ When using tag overrides with `tag: false`, the overridden tags will be emitted 
 
 Setting `hooks: true` will generate `useQuery` and `useMutation` hook exports. If you also want `useLazyQuery` hooks generated or more granular control, you can also pass an object in the shape of: `{ queries: boolean; lazyQueries: boolean; mutations: boolean }`.
 
+When every field of a generated argument object is optional, JavaScript callers can omit it. The generated request uses an empty object by default. In TypeScript, pass `{}` to satisfy the hook's argument type. Use the same form consistently because RTK Query caches `undefined` and `{}` separately by default.
+
 #### Controlling enum generation
 
 :::info

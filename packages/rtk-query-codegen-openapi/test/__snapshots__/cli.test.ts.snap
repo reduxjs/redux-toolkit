@@ -18,7 +18,7 @@ const injectedRtkApi = api.injectEndpoints({
       FindPetsByStatusApiResponse,
       FindPetsByStatusApiArg
     >({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/pet/findByStatus\`,
         params: {
           status: queryArg.status,
@@ -29,7 +29,7 @@ const injectedRtkApi = api.injectEndpoints({
       FindPetsByTagsApiResponse,
       FindPetsByTagsApiArg
     >({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/pet/findByTags\`,
         params: {
           tags: queryArg.tags,
@@ -75,7 +75,7 @@ const injectedRtkApi = api.injectEndpoints({
       query: () => ({ url: \`/store/inventory\` }),
     }),
     placeOrder: build.mutation<PlaceOrderApiResponse, PlaceOrderApiArg>({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/store/order\`,
         method: "POST",
         body: queryArg.order,
@@ -91,7 +91,7 @@ const injectedRtkApi = api.injectEndpoints({
       }),
     }),
     createUser: build.mutation<CreateUserApiResponse, CreateUserApiArg>({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/user\`,
         method: "POST",
         body: queryArg.user,
@@ -101,14 +101,14 @@ const injectedRtkApi = api.injectEndpoints({
       CreateUsersWithListInputApiResponse,
       CreateUsersWithListInputApiArg
     >({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/user/createWithList\`,
         method: "POST",
         body: queryArg.body,
       }),
     }),
     loginUser: build.query<LoginUserApiResponse, LoginUserApiArg>({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/user/login\`,
         params: {
           username: queryArg.username,
@@ -312,7 +312,7 @@ const injectedRtkApi = api.injectEndpoints({
       FindPetsByStatusApiResponse,
       FindPetsByStatusApiArg
     >({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/pet/findByStatus\`,
         params: {
           status: queryArg.status,
@@ -323,7 +323,7 @@ const injectedRtkApi = api.injectEndpoints({
       FindPetsByTagsApiResponse,
       FindPetsByTagsApiArg
     >({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/pet/findByTags\`,
         params: {
           tags: queryArg.tags,
@@ -369,7 +369,7 @@ const injectedRtkApi = api.injectEndpoints({
       query: () => ({ url: \`/store/inventory\` }),
     }),
     placeOrder: build.mutation<PlaceOrderApiResponse, PlaceOrderApiArg>({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/store/order\`,
         method: "POST",
         body: queryArg.order,
@@ -385,7 +385,7 @@ const injectedRtkApi = api.injectEndpoints({
       }),
     }),
     createUser: build.mutation<CreateUserApiResponse, CreateUserApiArg>({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/user\`,
         method: "POST",
         body: queryArg.user,
@@ -395,14 +395,14 @@ const injectedRtkApi = api.injectEndpoints({
       CreateUsersWithListInputApiResponse,
       CreateUsersWithListInputApiArg
     >({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/user/createWithList\`,
         method: "POST",
         body: queryArg.body,
       }),
     }),
     loginUser: build.query<LoginUserApiResponse, LoginUserApiArg>({
-      query: (queryArg) => ({
+      query: (queryArg = {}) => ({
         url: \`/user/login\`,
         params: {
           username: queryArg.username,

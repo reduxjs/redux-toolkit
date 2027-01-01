@@ -2,6 +2,7 @@ import { generateEndpoints } from '@rtk-query/codegen-openapi';
 import fs from 'node:fs/promises';
 import path, { resolve } from 'node:path';
 import { rimraf } from 'rimraf';
+import { requests } from './requests';
 
 const tmpDir = path.resolve(__dirname, 'tmp');
 
@@ -772,6 +773,17 @@ describe('tests from issues', () => {
 
     expect(result).toMatch(/export type GetFooApiResponse =\s*\/\*\* status 2XX Success \*\/\s*Foo;/);
     expect(result).not.toMatch(/export type GetFooApiResponse =[^;]*Error/);
+  });
+
+  it('issue #5018: a query with only optional parameters can be called without an argument', async () => {
+    const source = await generateEndpoints({
+      apiFile: './fixtures/emptyApi.ts',
+      schemaFile: resolve(__dirname, 'fixtures/petstore.json'),
+      filterEndpoints: ['loginUser'],
+    });
+    const { query } = requests(source).loginUser;
+    expect(query()).toStrictEqual(query({}));
+    expect(query({ username: 'alice' }).params).toEqual({ username: 'alice', password: undefined });
   });
 });
 

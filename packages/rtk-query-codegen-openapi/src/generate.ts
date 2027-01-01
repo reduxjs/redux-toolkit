@@ -838,7 +838,8 @@ export async function generateApi(
    *
    * The `method` property is omitted for `GET` queries, since that is RTK
    * Query's default, and the whole argument is omitted when the operation
-   * takes no arguments at all.
+   * takes no arguments at all. An argument object with only optional
+   * fields defaults to an empty object for callers that omit it.
    *
    * @param params - The operation, its query arguments, and the encoding flags.
    * @returns The arrow function building the request.
@@ -893,7 +894,10 @@ export async function generateApi(
   }) {
     const { path, verb } = operationDefinition;
 
-    const bodyParameter = Object.values(queryArg).find((def) => def.origin === 'body');
+    const args = Object.values(queryArg);
+    const bodyParameter = args.find((def) => def.origin === 'body');
+    const defaultArg =
+      !isFlatArg && args.every((def) => !def.required) ? factory.createObjectLiteralExpression() : undefined;
 
     const rootObject = factory.createIdentifier('queryArg');
 
@@ -907,7 +911,7 @@ export async function generateApi(
      * @internal
      */
     function pickParams(paramIn: string) {
-      return Object.values(queryArg).filter((def) => def.origin === 'param' && def.param.in === paramIn);
+      return args.filter((def) => def.origin === 'param' && def.param.in === paramIn);
     }
 
     /**
@@ -952,8 +956,8 @@ export async function generateApi(
     return factory.createArrowFunction(
       undefined,
       undefined,
-      Object.keys(queryArg).length
-        ? [factory.createParameterDeclaration(undefined, undefined, rootObject, undefined, undefined, undefined)]
+      args.length
+        ? [factory.createParameterDeclaration(undefined, undefined, rootObject, undefined, undefined, defaultArg)]
         : [],
       undefined,
       factory.createToken(ts.SyntaxKind.EqualsGreaterThanToken),

@@ -1,9 +1,8 @@
 import { generateEndpoints } from '@rtk-query/codegen-openapi';
 import { resolve } from 'node:path';
-import { runInNewContext } from 'node:vm';
-import ts from 'typescript';
 import { fetchBaseQuery } from '@reduxjs/toolkit/query';
 import { Response } from 'node-fetch';
+import { requests } from './requests';
 
 async function generate(
   options: Pick<import('../src/types').GenerationOptions, 'includeDefault' | 'isDataResponse'> = {}
@@ -13,19 +12,6 @@ async function generate(
     schemaFile: resolve(__dirname, 'fixtures/text-response.json'),
     ...options,
   }))!;
-}
-
-function requests(source: string) {
-  let endpoints: Record<string, { query: () => Record<string, unknown> }> = {};
-  const api = {
-    injectEndpoints(options: { endpoints: (builder: unknown) => typeof endpoints }) {
-      endpoints = options.endpoints({ query: (definition: unknown) => definition });
-      return {};
-    },
-  };
-  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
-  runInNewContext(compiled.outputText, { exports: {}, require: () => ({ api }) });
-  return endpoints;
 }
 
 test.each(['Hello', 'Html'])('text response %s is typed as string (#3603)', async (name) => {
