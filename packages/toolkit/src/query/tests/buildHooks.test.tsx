@@ -5008,3 +5008,88 @@ describe('skip behavior', () => {
     })
   })
 })
+
+describe('abortPrevious', () => {
+  it('aborts pending on arg change, but preserves a fulfilled lifecycle body read', async () => {
+    const { createServer } = await import('node:http')
+    const abortSignals: Record<number, AbortSignal> = {}
+    const bodies: Record<number, string | Error> = {}
+    let releaseBody: (() => void) | undefined
+    const holdBody = new Promise<void>((r) => (releaseBody = r))
+    const srv = createServer(async (req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.write('first')
+      await holdBody
+      res.end('last')
+    })
+    await new Promise<void>((r) => srv.listen(0, r))
+    const { port } = srv.address() as any
+    const baseUrl = `http://127.0.0.1:${port}`
+    const pendingSignals: Record<number, AbortSignal> = {}
+    const pendingApi = createApi({
+      baseQuery: fetchBaseQuery({ baseUrl: 'https://example.com' }),
+      endpoints: (build) => ({
+        item: build.query<string, number>({
+          queryFn: async (arg, { signal }) => {
+            pendingSignals[arg] = signal
+            await new Promise<void>((resolve, reject) => {
+              const t = setTimeout(resolve, 5000)
+              signal.addEventListener('abort', () => {
+                clearTimeout(t)
+                reject(new Error('Aborted'))
+              })
+            })
+            return { data: `data-${arg}` }
+          },
+          keepUnusedDataFor: 60,
+        }),
+      }),
+    })
+    const s1 = setupApiStore(pendingApi, undefined, { withoutTestLifecycles: true })
+    const h1 = renderHook(
+      ({ id }: { id: number }) => pendingApi.endpoints.item.useQuery(id, { abortPrevious: true }),
+      { wrapper: s1.wrapper, initialProps: { id: 1 } },
+    )
+    await waitFor(() => expect(pendingSignals[1]).toBeDefined())
+    h1.rerender({ id: 2 })
+    await waitFor(() => expect(pendingSignals[1]!.aborted).toBe(true))
+
+    const api = createApi({
+      baseQuery: fetchBaseQuery({ baseUrl }),
+      endpoints: (build) => ({
+        item: build.query<string, number>({
+          async queryFn(id, { signal }) {
+            abortSignals[id] = signal
+            const resp = await fetch(`${baseUrl}/`, { signal } as any)
+            return { data: id === 1 ? 'one' : String(id), meta: { response: resp } }
+          },
+          keepUnusedDataFor: 60,
+          async onQueryStarted(id, { queryFulfilled }) {
+            try {
+              const { meta } = await queryFulfilled
+              const resp = (meta as any)?.response as Response | undefined
+              if (resp && id === 1) {
+                await holdBody
+                bodies[id] = await resp.text()
+              }
+            } catch (e: any) {
+              bodies[id] = e
+            }
+          },
+        }),
+      }),
+    })
+    const storeRef = setupApiStore(api, undefined, { withoutTestLifecycles: true })
+    const { rerender, result } = renderHook(
+      ({ id }: { id: number }) => api.endpoints.item.useQuery(id, { abortPrevious: true }),
+      { wrapper: storeRef.wrapper, initialProps: { id: 1 } },
+    )
+    await waitFor(() => expect(result.current.data).toBe('one'))
+    rerender({ id: 2 })
+    releaseBody?.()
+    await waitFor(() => expect(bodies[1] !== undefined).toBe(true))
+    expect(abortSignals[1]!.aborted).toBe(false)
+    expect(bodies[1]).toBe('firstlast')
+    await new Promise<void>((r) => srv.close(() => r()))
+  })
+})

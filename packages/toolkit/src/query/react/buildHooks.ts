@@ -205,6 +205,13 @@ export type UseQuerySubscriptionOptions<
    * If you specify this option alongside `skip: true`, this **will not be evaluated** until `skip` is false.
    */
   refetchOnMountOrArgChange?: boolean | number
+  /**
+   * Defaults to `false`. When `true`, abort the previous pending
+   * subscription request on arg change or transition to `skip`. Only
+   * pending entries are aborted; fulfilled entries are left alone to
+   * avoid aborting lifecycle body reads via `meta`.
+   */
+  abortPrevious?: boolean
 }
 
 /**
@@ -913,6 +920,13 @@ export type UseInfiniteQuerySubscriptionOptions<
    * It can be overridden on a per-call basis using the `refetch()` method.
    */
   refetchCachedPages?: boolean
+  /**
+   * Defaults to `false`. When `true`, abort the previous pending
+   * subscription request on arg change or transition to `skip`. Only
+   * pending entries are aborted; fulfilled entries are left alone to
+   * avoid aborting lifecycle body reads via `meta`.
+   */
+  abortPrevious?: boolean
 }
 
 export type TypedUseInfiniteQuerySubscription<
@@ -1537,7 +1551,7 @@ export function buildHooks<Definitions extends EndpointDefinitions>({
   api,
   moduleOptions: {
     batch,
-    hooks: { useDispatch, useSelector },
+    hooks: { useDispatch, useSelector, useStore },
     unstable__sideEffectsInRender,
     createSelector,
   },
@@ -1794,17 +1808,19 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       refetchOnReconnect,
       refetchOnFocus,
       refetchOnMountOrArgChange,
+      abortPrevious = false,
       skip = false,
       pollingInterval = 0,
       skipPollingIfUnfocused = false,
       ...rest
-    }: UseQuerySubscriptionOptions = {},
+    }: UseQuerySubscriptionOptions & UseInfiniteQuerySubscriptionOptions<any> = {},
   ) {
     const { initiate } = api.endpoints[endpointName] as ApiEndpointQuery<
       QueryDefinition<any, any, any, any, any>,
       Definitions
     >
     const dispatch = useDispatch<ThunkDispatch<any, any, UnknownAction>>()
+    const store = useStore() as unknown as { getState?: () => unknown }
 
     if (process.env.NODE_ENV !== 'production') {
       useWarnIfStoreChanged(dispatch)
@@ -1849,8 +1865,32 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
         console.log(subscriptionRemoved)
       }
 
+      const isPendingCacheKey = (key: string): boolean => {
+        try {
+          const st: any = store.getState?.()
+          const qs = st?.[api.reducerPath]?.queries?.[key] ?? st?.queries?.[key]
+          // Only abort when the entry is still pending. After fulfillment the
+          // request's signal may still be used by a lifecycle callback that is
+          // reading the response body via meta (e.g. meta.response.text()).
+          return qs?.status === 'pending'
+        } catch {
+          return false
+        }
+      }
+      const shouldAbort = (key: string): boolean => {
+        if (!isPendingCacheKey(key)) return false
+        const mwState = (dispatch as any)(api.util.getMiddlewareState()) as
+          | { getSubscriptionCount: (k: string) => number }
+          | undefined
+        // Skip shared entries — aborting would leave the other subscriber as AbortError
+        return !mwState || mwState.getSubscriptionCount(key) === 0
+      }
+
       if (stableArg === skipToken) {
         lastPromise?.unsubscribe()
+        if (abortPrevious && lastPromise?.queryCacheKey && shouldAbort(lastPromise.queryCacheKey)) {
+          lastPromise.abort()
+        }
         promiseRef.current = undefined
         return
       }
@@ -1858,6 +1898,25 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       const lastSubscriptionOptions = promiseRef.current?.subscriptionOptions
 
       if (!lastPromise || lastPromise.arg !== stableArg) {
+        // Don't abort when both args map to the same cache key — the
+        // replacement would just join the request we aborted and inherit
+        // its AbortError without starting a real fetch (thunk condition's
+        // findRunningRequest check runs before forceRefetch).
+        const sameCacheKey =
+          !!lastPromise?.queryCacheKey &&
+          serializeQueryArgs({
+            queryArgs: stableArg,
+            endpointDefinition: endpointDefinitions[endpointName],
+            endpointName,
+          }) === lastPromise.queryCacheKey
+        if (
+          abortPrevious &&
+          !sameCacheKey &&
+          lastPromise?.queryCacheKey &&
+          shouldAbort(lastPromise.queryCacheKey)
+        ) {
+          lastPromise.abort()
+        }
         lastPromise?.unsubscribe()
         const promise = dispatch(
           initiate(stableArg, {
@@ -1886,6 +1945,7 @@ If you replace the store passed to <Provider>, also give the Provider a \`key\` 
       stableInitialPageParam,
       stableRefetchCachedPages,
       endpointName,
+      abortPrevious,
     ])
 
     return [promiseRef, dispatch, initiate, stableSubscriptionOptions] as const
