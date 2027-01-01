@@ -773,6 +773,44 @@ describe('tests from issues', () => {
     expect(result).toMatch(/export type GetFooApiResponse =\s*\/\*\* status 2XX Success \*\/\s*Foo;/);
     expect(result).not.toMatch(/export type GetFooApiResponse =[^;]*Error/);
   });
+
+  it('issue #5620: array and object header parameters are serialized per the `simple` style', async () => {
+    const result = await generateEndpoints({
+      apiFile: './test/fixtures/emptyApi.ts',
+      schemaFile: resolve(__dirname, 'fixtures/issue-5620-headers.json'),
+    });
+
+    // primitive header parameters are passed through unchanged
+    expect(result).toContain('"x-bool": queryArg["x-bool"],');
+    expect(result).toContain('"x-count": queryArg["x-count"],');
+
+    // array headers are comma-joined, with or without `explode`
+    expect(result).toMatch(
+      /"x-tags":\s*queryArg\["x-tags"\] != null\s*\?\s*queryArg\["x-tags"\]\.map\(\(item\) => String\(item\)\)\.join\(","\)\s*:\s*undefined/
+    );
+    expect(result).toMatch(
+      /"x-ids":\s*queryArg\["x-ids"\] != null\s*\?\s*queryArg\["x-ids"\]\.map\(\(item\) => String\(item\)\)\.join\(","\)\s*:\s*undefined/
+    );
+
+    // object headers flatten to `key,value` pairs by default (`explode: false`) ...
+    expect(result).toMatch(
+      /"x-filter":\s*queryArg\["x-filter"\] != null\s*\?\s*Object\.entries\(queryArg\["x-filter"\]\)\s*\.map\(\(entry\) => entry\[0\] \+ "," \+ String\(entry\[1\]\)\)\s*\.join\(","\)\s*:\s*undefined/
+    );
+    // ... and render as `key=value` pairs with `explode: true`, including for `$ref` schemas
+    expect(result).toMatch(
+      /"x-rgb":\s*queryArg\["x-rgb"\] != null\s*\?\s*Object\.entries\(queryArg\["x-rgb"\]\)\s*\.map\(\(entry\) => entry\[0\] \+ "=" \+ String\(entry\[1\]\)\)\s*\.join\(","\)\s*:\s*undefined/
+    );
+
+    // nullable array headers (`nullable: true` in 3.0, `["array", "null"]` in 3.1 style) serialize the same way and stay `undefined` when absent
+    expect(result).toMatch(
+      /"x-maybe-tags":\s*queryArg\["x-maybe-tags"\] != null\s*\?\s*queryArg\["x-maybe-tags"\]\.map\(\(item\) => String\(item\)\)\.join\(","\)\s*:\s*undefined/
+    );
+    expect(result).toMatch(
+      /"x-maybe-flags":\s*queryArg\["x-maybe-flags"\] != null\s*\?\s*queryArg\["x-maybe-flags"\]\.map\(\(item\) => String\(item\)\)\.join\(","\)\s*:\s*undefined/
+    );
+
+    expect(result).toMatchSnapshot();
+  });
 });
 
 describe('openapi spec', () => {

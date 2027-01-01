@@ -2760,6 +2760,73 @@ export type Allowance =
 "
 `;
 
+exports[`tests from issues > issue #5620: array and object header parameters are serialized per the \`simple\` style 1`] = `
+"import { api } from "./test/fixtures/emptyApi";
+const injectedRtkApi = api.injectEndpoints({
+  endpoints: (build) => ({
+    getThings: build.query<GetThingsApiResponse, GetThingsApiArg>({
+      query: (queryArg) => ({
+        url: \`/things\`,
+        headers: {
+          "x-bool": queryArg["x-bool"],
+          "x-count": queryArg["x-count"],
+          "x-tags":
+            queryArg["x-tags"] != null
+              ? queryArg["x-tags"].map((item) => String(item)).join(",")
+              : undefined,
+          "x-ids":
+            queryArg["x-ids"] != null
+              ? queryArg["x-ids"].map((item) => String(item)).join(",")
+              : undefined,
+          "x-filter":
+            queryArg["x-filter"] != null
+              ? Object.entries(queryArg["x-filter"])
+                  .map((entry) => entry[0] + "," + String(entry[1]))
+                  .join(",")
+              : undefined,
+          "x-rgb":
+            queryArg["x-rgb"] != null
+              ? Object.entries(queryArg["x-rgb"])
+                  .map((entry) => entry[0] + "=" + String(entry[1]))
+                  .join(",")
+              : undefined,
+          "x-maybe-tags":
+            queryArg["x-maybe-tags"] != null
+              ? queryArg["x-maybe-tags"].map((item) => String(item)).join(",")
+              : undefined,
+          "x-maybe-flags":
+            queryArg["x-maybe-flags"] != null
+              ? queryArg["x-maybe-flags"].map((item) => String(item)).join(",")
+              : undefined,
+        },
+      }),
+    }),
+  }),
+  overrideExisting: false,
+});
+export { injectedRtkApi as enhancedApi };
+export type GetThingsApiResponse = /** status 200 OK */ string;
+export type GetThingsApiArg = {
+  "x-bool"?: boolean;
+  "x-count"?: number;
+  "x-tags"?: string[];
+  "x-ids"?: number[];
+  "x-filter"?: {
+    role?: string;
+    firstName?: string;
+  };
+  "x-rgb"?: Rgb;
+  "x-maybe-tags"?: string[] | null;
+  "x-maybe-flags"?: boolean[] | null;
+};
+export type Rgb = {
+  r?: number;
+  g?: number;
+  b?: number;
+};
+"
+`;
+
 exports[`yaml parsing > should be able to use read a yaml file 1`] = `
 "import { api } from "./tmp/emptyApi";
 export const addTagTypes = ["pet", "store", "user"] as const;
