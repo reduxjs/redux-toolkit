@@ -845,6 +845,52 @@ describe('poll scheduling', () => {
       subscription.unsubscribe()
     })
 
+    it('resumes polling when a cache patch enables it', async () => {
+      const { api, store, requests } = makePollApi()
+      const subscription = store.dispatch(
+        api.endpoints.getThing.initiate('a', {
+          subscriptionOptions: {
+            pollingInterval: ({ data }) => (data === 'running' ? 20 : 0),
+          },
+        }),
+      )
+      await vi.advanceTimersByTimeAsync(100)
+      expect(requests).toEqual(['a'])
+
+      store.dispatch(api.util.updateQueryData('getThing', 'a', () => 'running'))
+      await vi.advanceTimersByTimeAsync(100)
+
+      // The poll replaces 'running' with the server result, stopping polling again.
+      expect(requests).toEqual(['a', 'a'])
+      subscription.unsubscribe()
+    })
+
+    it('stops polling when a bulk cache update disables it', async () => {
+      const { api, store, requests } = makePollApi()
+      const subscriptions = ['a', 'b'].map((arg) =>
+        store.dispatch(
+          api.endpoints.getThing.initiate(arg, {
+            subscriptionOptions: {
+              pollingInterval: ({ data }) => (data === 'done' ? 0 : 20),
+            },
+          }),
+        ),
+      )
+      // Queue the write before fulfillment schedules both polls for the same time.
+      setTimeout(() => {
+        store.dispatch(
+          api.util.upsertQueryEntries([
+            { endpointName: 'getThing', arg: 'a', value: 'done' },
+            { endpointName: 'getThing', arg: 'b', value: 'done' },
+          ]),
+        )
+      }, 20)
+      await vi.advanceTimersByTimeAsync(100)
+
+      expect(requests).toEqual(['a', 'b'])
+      subscriptions.forEach((subscription) => subscription.unsubscribe())
+    })
+
     it('keeps the result for each cache entry when one function polls several', async () => {
       const { api, store, requests } = makePollApi()
       const pollingInterval: PollingInterval = (entry) =>
