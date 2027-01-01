@@ -1185,6 +1185,126 @@ describe('custom serializeQueryArgs per endpoint', () => {
     expect(updatedEntry.data).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
   })
 
+  test('refetches a shared cache entry with its latest arg when that arg is undefined', async () => {
+    const baseQuery = vi.fn((url: string) => ({ data: url }))
+    const searchApi = createApi({
+      baseQuery,
+      tagTypes: ['Post'],
+      endpoints: (build) => ({
+        searchPosts: build.query<string, string | void>({
+          query: (search) => (search ? `/posts?q=${search}` : '/posts'),
+          serializeQueryArgs: ({ endpointName }) => endpointName,
+          forceRefetch: ({ currentArg, previousArg }) =>
+            currentArg !== previousArg,
+          providesTags: ['Post'],
+        }),
+      }),
+    })
+    const { store } = setupApiStore(searchApi, undefined, {
+      withoutTestLifecycles: true,
+    })
+    const { initiate, select } = searchApi.endpoints.searchPosts
+    const selectEntry = () => select()(store.getState())
+
+    await store.dispatch(initiate('redux'))
+    expect(selectEntry().originalArgs).toBe('redux')
+
+    // A rejected upsert leaves the entry as it was
+    await store.dispatch(
+      searchApi.util.upsertQueryData(
+        'searchPosts',
+        undefined,
+        Promise.reject(new Error('failed')),
+      ),
+    )
+    expect(selectEntry().originalArgs).toBe('redux')
+
+    await store.dispatch(initiate())
+    expect(selectEntry().data).toBe('/posts')
+    // An own `undefined` value would break SSR serialization
+    expect(selectEntry()).not.toHaveProperty('originalArgs')
+
+    // `forceRefetch` sees that the arg did not change
+    await store.dispatch(initiate())
+    expect(baseQuery).toHaveBeenCalledTimes(2)
+
+    store.dispatch(searchApi.util.invalidateTags(['Post']))
+    await Promise.all(store.dispatch(searchApi.util.getRunningQueriesThunk()))
+    expect(baseQuery).toHaveBeenCalledTimes(3)
+    expect(selectEntry().data).toBe('/posts')
+  })
+
+  test.each(['upsertQueryData', 'upsertQueryEntries'] as const)(
+    'refetches a shared cache entry without its old arg after %s with an undefined arg',
+    async (method) => {
+      let delay: Promise<void> | undefined
+      let finishFetch = () => {}
+      const searchApi = createApi({
+        baseQuery: async (url: string) => {
+          await delay
+          return { data: url }
+        },
+        tagTypes: ['Post'],
+        endpoints: (build) => ({
+          searchPosts: build.query<string, string | void>({
+            query: (search) => (search ? `/posts?q=${search}` : '/posts'),
+            serializeQueryArgs: ({ endpointName }) => endpointName,
+            providesTags: ['Post'],
+          }),
+        }),
+      })
+      const { store } = setupApiStore(searchApi, undefined, {
+        withoutTestLifecycles: true,
+      })
+      const { initiate, select } = searchApi.endpoints.searchPosts
+      const selectEntry = () => select()(store.getState())
+
+      await store.dispatch(initiate('redux'))
+
+      const upsert = async () => {
+        if (method === 'upsertQueryData') {
+          await store.dispatch(
+            searchApi.util.upsertQueryData(
+              'searchPosts',
+              undefined,
+              'upserted',
+            ),
+          )
+        } else {
+          store.dispatch(
+            searchApi.util.upsertQueryEntries([
+              {
+                endpointName: 'searchPosts',
+                arg: undefined,
+                value: 'upserted',
+              },
+            ]),
+          )
+        }
+      }
+
+      await upsert()
+      expect(selectEntry().data).toBe('upserted')
+      expect(selectEntry()).not.toHaveProperty('originalArgs')
+
+      store.dispatch(searchApi.util.invalidateTags(['Post']))
+      await Promise.all(store.dispatch(searchApi.util.getRunningQueriesThunk()))
+      expect(selectEntry().data).toBe('/posts')
+
+      // A fetch that finishes after the upsert brings its own arg back
+      delay = new Promise((resolve) => {
+        finishFetch = resolve
+      })
+      const fetching = store.dispatch(initiate('redux', { forceRefetch: true }))
+      await upsert()
+      expect(selectEntry().data).toBe('upserted')
+      finishFetch()
+      await fetching
+      expect(selectEntry().data).toBe('/posts?q=redux')
+      expect(selectEntry().originalArgs).toBe('redux')
+    },
+  )
+
   test('merge receives a meta object as an argument', async () => {
     const allItems = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'i']
     const PAGE_SIZE = 3

@@ -298,6 +298,10 @@ export function buildSlice({
       }
       if (arg.originalArgs !== undefined) {
         substate.originalArgs = arg.originalArgs
+      } else if (!isUpsertUpdate) {
+        // An entry shared by several args can still hold an earlier one.
+        // `undefined` values can't be serialized for SSR, so drop the key.
+        delete substate.originalArgs
       }
       substate.startedTimeStamp = meta.startedTimeStamp
 
@@ -328,6 +332,12 @@ export function buildSlice({
       substate.status = STATUS_FULFILLED
       if (!isIgnoredRequest(substate, meta.seq)) {
         writeCacheData(substate, meta, payload)
+        // An upsert can overlap a fetch, so keep the arg of the written data
+        if (meta.arg.originalArgs !== undefined) {
+          substate.originalArgs = meta.arg.originalArgs
+        } else {
+          delete substate.originalArgs
+        }
       }
       delete substate.error
       substate.fulfilledTimeStamp = meta.fulfilledTimeStamp
