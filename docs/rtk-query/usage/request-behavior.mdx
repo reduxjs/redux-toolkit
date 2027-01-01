@@ -252,6 +252,26 @@ That earlier success matters for the next caller:
 - If the entry **never succeeded**, each new subscriber or `initiate()` call starts a new request.
 - If the entry **succeeded before**, new subscribers use the cached entry and don't refetch. Call `refetch()` or use one of the [refetch triggers](#what-triggers-a-refetch) to try again.
 
+A component that unmounts and mounts again counts as a new subscriber. If a parent and its child use the same query and the parent only checks `isLoading`, a query that never succeeded can loop: the request fails, the child mounts and starts a new one, `isLoading` becomes `true` again, and the parent unmounts the child. To avoid this, show the error in the parent instead of rendering the child:
+
+```tsx no-transpile title="Handle the error before rendering a child that uses the same query"
+import { useGetPostQuery } from './api'
+import { PostDetails } from './PostDetails'
+
+const PostPage = ({ id }: { id: number }) => {
+  const { isLoading, isError } = useGetPostQuery(id)
+
+  if (isLoading) return <div>Loading...</div>
+  // highlight-start
+  // without this check, a failed request would mount `PostDetails` and start another one
+  if (isError) return <div>Could not load the post</div>
+  // highlight-end
+
+  // `PostDetails` also calls `useGetPostQuery(id)`
+  return <PostDetails id={id} />
+}
+```
+
 After a failure, polling continues at the same interval. A query can provide tags for an error result, so a later mutation can invalidate it. See [Providing errors to the cache](./automated-refetching.mdx#providing-errors-to-the-cache).
 
 RTK Query does not retry failed requests by default. Wrap the base query with [`retry`](./customizing-queries.mdx#automatic-retries) to add retries:
