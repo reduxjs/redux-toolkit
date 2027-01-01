@@ -27,15 +27,13 @@ export interface GetPostsResponse extends Pagination {
   }
 }
 
-interface PostResponse {
-  data: {
-    post: Post
-  }
+export interface PostResponse {
+  post: Post | null
 }
 
 export const api = createApi({
   baseQuery: graphqlRequestBaseQuery({
-    url: '/graphql',
+    url: `${window.location.origin}/graphql`,
   }),
   endpoints: (builder) => ({
     getPosts: builder.query<
@@ -57,19 +55,24 @@ export const api = createApi({
         },
       }),
     }),
-    getPost: builder.query<Post, string>({
+    getPost: builder.query<Post | null, string>({
       query: (id) => ({
         document: gql`
-        query GetPost($id: ID!) {
-          post(id: ${id}) {
-            id
-            title
-            body
+          query GetPost($id: ID!) {
+            post(id: $id) {
+              id
+              title
+              author
+              content
+              status
+              created_at
+              updated_at
+            }
           }
-        }
         `,
+        variables: { id },
       }),
-      transformResponse: (response: PostResponse) => response.data.post,
+      transformResponse: (response: PostResponse) => response.post,
     }),
   }),
 })

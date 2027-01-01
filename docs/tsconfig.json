@@ -27,6 +27,10 @@
       "@reduxjs/toolkit/query/react": [
         "../packages/toolkit/dist/query/react/index.d.ts"
       ],
+      "@rtk-query/graphql-request-base-query": [
+        "../packages/rtk-query-graphql-request-base-query/dist/index.d.ts",
+        "../docs/virtual/graphql-request-base-query/index.ts"
+      ],
       "@virtual/*": ["../docs/virtual/*"],
       "your-cool-library": ["../docs/virtual/your-cool-library/index.ts"],
       "redux-logger": ["../docs/virtual/redux-logger/index.ts"],
