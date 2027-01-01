@@ -938,10 +938,17 @@ export function buildSlice({
     if (state !== undefined && !mayHandleAction(action)) {
       return state as ReturnType<typeof combinedReducer>
     }
-    const nextState = combinedReducer(
-      resetApiState.match(action) ? undefined : state,
-      action,
-    )
+    const isReset = resetApiState.match(action)
+    const nextState = combinedReducer(isReset ? undefined : state, action)
+    if (isReset && state?.config) {
+      // These describe the window, and the initial values were read when the
+      // API was created, so they can be wrong until the next focus event
+      const { online, focused } = state.config
+      return {
+        ...nextState,
+        config: { ...nextState.config, online, focused },
+      }
+    }
     // An ignored request's result was not written, so the tags provided by
     // the current data stay in place, whether it fulfilled or rejected.
     // A failed upsert over an existing entry leaves that entry unchanged, so
