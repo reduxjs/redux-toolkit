@@ -91,19 +91,21 @@ However, typing will not be able to account for this. It's best to ensure that a
 `combineSlices` returns a reducer function, with attached methods.
 
 ```ts no-transpile
-interface CombinedSliceReducer<InitialState, DeclaredState = InitialState>
-  extends Reducer<DeclaredState, AnyAction, Partial<DeclaredState>> {
+interface CombinedSliceReducer<
+  InitialState,
+  DeclaredState = InitialState,
+> extends Reducer<DeclaredState, AnyAction, Partial<DeclaredState>> {
   withLazyLoadedSlices<LazyLoadedSlices>(): CombinedSliceReducer<
     InitialState,
     DeclaredState & Partial<LazyLoadedSlices>
   >
   inject<Slice extends SliceLike>(
     slice: Slice,
-    config?: InjectConfig
+    config?: InjectConfig,
   ): CombinedSliceReducer<InitialState, DeclaredState & WithSlice<Slice>>
   selector: {
-    (selectorFn: Selector, selectState?: SelectFromRootState) => WrappedSelector
-    original(state: DeclaredState) => InitialState & Partial<DeclaredState>
+    (selectorFn: Selector, selectState?: SelectFromRootState): WrappedSelector
+    original(state: DeclaredState): InitialState & Partial<DeclaredState>
   }
 }
 ```

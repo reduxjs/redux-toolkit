@@ -174,13 +174,12 @@ export type ResultDescription<
   MetaType,
 > =
   | TagDescriptionArray<TagTypes>
-  | (
-  result: ResultType | undefined,
-  error: ErrorType | undefined,
-  arg: QueryArg,
-  meta: MetaType,
-) => TagDescriptionArray<TagTypes>
-
+  | ((
+      result: ResultType | undefined,
+      error: ErrorType | undefined,
+      arg: QueryArg,
+      meta: MetaType,
+    ) => TagDescriptionArray<TagTypes>)
 
 export type QueryDefinition<
   QueryArg,
