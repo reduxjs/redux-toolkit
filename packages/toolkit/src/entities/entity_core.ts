@@ -1,4 +1,5 @@
 import type { Draft } from '../draftTypes'
+import { isDraft } from '../immerImports'
 import type {
   DraftableEntityState,
   EntityId,
@@ -186,7 +187,7 @@ export function createEntityCore<T, Id extends EntityId>(
         continue
       }
 
-      const updated: T = Object.assign({}, original, update.changes)
+      let updated: T = Object.assign({}, original, update.changes)
       const newKey = selectIdValue(updated, selectId)
       const oldKey = getStoredId(update.id, entities)
 
@@ -211,6 +212,11 @@ export function createEntityCore<T, Id extends EntityId>(
             changes.added.splice(changes.added.indexOf(newKey), 1)
           }
         }
+      }
+
+      if (newKey === oldKey && isDraft(original)) {
+        // Update the draft, so that Immer keeps the reference if nothing changed.
+        updated = Object.assign(original as T & {}, update.changes)
       }
 
       preparedUpdates.push({ newKey, updated })

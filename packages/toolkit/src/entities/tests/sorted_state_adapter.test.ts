@@ -464,6 +464,39 @@ describe('Sorted State Adapter', () => {
     expect(withAll.ids).toBe(withUpdates.ids)
   })
 
+  it('should keep references when an update does not change any values', () => {
+    const withAll = adapter.setAll(state, [
+      TheGreatGatsby,
+      AClockworkOrange,
+      AnimalFarm,
+    ])
+
+    expect(
+      adapter.updateOne(withAll, {
+        id: TheGreatGatsby.id,
+        changes: { title: TheGreatGatsby.title },
+      }),
+    ).toBe(withAll)
+    expect(
+      adapter.upsertMany(withAll, [
+        { ...TheGreatGatsby },
+        { ...AClockworkOrange },
+        { ...AnimalFarm },
+      ]),
+    ).toBe(withAll)
+
+    const withOneChange = adapter.upsertMany(withAll, [
+      { ...TheGreatGatsby, title: 'The Great Gatsby II' },
+      { ...AnimalFarm },
+    ])
+    expect(withOneChange.entities[TheGreatGatsby.id].title).toBe(
+      'The Great Gatsby II',
+    )
+    expect(withOneChange.entities[AnimalFarm.id]).toBe(
+      withAll.entities[AnimalFarm.id],
+    )
+  })
+
   it('should let you update the id of entity', () => {
     const withOne = adapter.addOne(state, TheGreatGatsby)
     const changes = { id: 'A New Id' }
