@@ -43,7 +43,7 @@ function hasChanges<T, Id extends EntityId>(
   { changes }: Update<T, Id>,
 ): boolean {
   const current = entity as Record<keyof T, unknown>
-  return (Object.keys(changes) as (keyof T)[]).some(
+  return (Reflect.ownKeys(changes) as (keyof T)[]).some(
     (key) => !(key in current) || !Object.is(current[key], changes[key]),
   )
 }

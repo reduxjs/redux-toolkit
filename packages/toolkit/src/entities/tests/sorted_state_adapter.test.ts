@@ -513,6 +513,25 @@ describe('Sorted State Adapter', () => {
     })
   })
 
+  it('should update a field whose key is a symbol', () => {
+    const rating = Symbol('rating')
+    type RatedBook = BookModel & { [rating]: number }
+    const ratedAdapter = createEntityAdapter<RatedBook>({
+      sortComparer: (a, b) => a.title.localeCompare(b.title),
+    })
+    const withOne = ratedAdapter.addOne(ratedAdapter.getInitialState(), {
+      ...TheGreatGatsby,
+      [rating]: 1,
+    })
+
+    const withUpdate = ratedAdapter.updateOne(withOne, {
+      id: TheGreatGatsby.id,
+      changes: { [rating]: 2 },
+    })
+
+    expect(withUpdate.entities[TheGreatGatsby.id][rating]).toBe(2)
+  })
+
   it('should let you update the id of entity', () => {
     const withOne = adapter.addOne(state, TheGreatGatsby)
     const changes = { id: 'A New Id' }
