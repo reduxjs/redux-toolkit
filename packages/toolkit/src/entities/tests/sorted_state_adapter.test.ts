@@ -497,6 +497,22 @@ describe('Sorted State Adapter', () => {
     )
   })
 
+  it('should not change an entity that was read before an update', () => {
+    const withOne = adapter.addOne(state, TheGreatGatsby)
+
+    createNextState(withOne, (draft) => {
+      const before = draft.entities[TheGreatGatsby.id]
+      adapter.updateOne(draft, {
+        id: TheGreatGatsby.id,
+        changes: { title: 'The Great Gatsby II' },
+      })
+      expect(before.title).toBe(TheGreatGatsby.title)
+      expect(draft.entities[TheGreatGatsby.id].title).toBe(
+        'The Great Gatsby II',
+      )
+    })
+  })
+
   it('should let you update the id of entity', () => {
     const withOne = adapter.addOne(state, TheGreatGatsby)
     const changes = { id: 'A New Id' }

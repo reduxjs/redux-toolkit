@@ -1,5 +1,4 @@
 import type { Draft } from '../draftTypes'
-import { isDraft } from '../immerImports'
 import type {
   DraftableEntityState,
   EntityId,
@@ -37,6 +36,16 @@ export function createEmptyChangeRecord<
     removed: [],
     renamed: {} as Record<Id, Id>,
   }
+}
+
+function hasChanges<T, Id extends EntityId>(
+  entity: T,
+  { changes }: Update<T, Id>,
+): boolean {
+  const current = entity as Record<keyof T, unknown>
+  return (Object.keys(changes) as (keyof T)[]).some(
+    (key) => !(key in current) || !Object.is(current[key], changes[key]),
+  )
 }
 
 export function createEntityCore<T, Id extends EntityId>(
@@ -214,9 +223,9 @@ export function createEntityCore<T, Id extends EntityId>(
         }
       }
 
-      if (newKey === oldKey && isDraft(original)) {
-        // Update the draft, so that Immer keeps the reference if nothing changed.
-        updated = Object.assign(original as T & {}, update.changes)
+      if (newKey === oldKey && !hasChanges(getCurrent<T>(original), update)) {
+        // Keep the reference, so that selectors don't see a new entity.
+        updated = original
       }
 
       preparedUpdates.push({ newKey, updated })
