@@ -38,6 +38,16 @@ export function createEmptyChangeRecord<
   }
 }
 
+function hasChanges<T, Id extends EntityId>(
+  entity: T,
+  { changes }: Update<T, Id>,
+): boolean {
+  const current = entity as Record<keyof T, unknown>
+  return (Reflect.ownKeys(changes) as (keyof T)[]).some(
+    (key) => !(key in current) || !Object.is(current[key], changes[key]),
+  )
+}
+
 export function createEntityCore<T, Id extends EntityId>(
   selectId: IdSelector<T, Id>,
 ) {
@@ -186,7 +196,7 @@ export function createEntityCore<T, Id extends EntityId>(
         continue
       }
 
-      const updated: T = Object.assign({}, original, update.changes)
+      let updated: T = Object.assign({}, original, update.changes)
       const newKey = selectIdValue(updated, selectId)
       const oldKey = getStoredId(update.id, entities)
 
@@ -211,6 +221,11 @@ export function createEntityCore<T, Id extends EntityId>(
             changes.added.splice(changes.added.indexOf(newKey), 1)
           }
         }
+      }
+
+      if (newKey === oldKey && !hasChanges(getCurrent<T>(original), update)) {
+        // Keep the reference, so that selectors don't see a new entity.
+        updated = original
       }
 
       preparedUpdates.push({ newKey, updated })

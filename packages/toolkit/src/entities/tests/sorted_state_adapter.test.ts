@@ -464,6 +464,74 @@ describe('Sorted State Adapter', () => {
     expect(withAll.ids).toBe(withUpdates.ids)
   })
 
+  it('should keep references when an update does not change any values', () => {
+    const withAll = adapter.setAll(state, [
+      TheGreatGatsby,
+      AClockworkOrange,
+      AnimalFarm,
+    ])
+
+    expect(
+      adapter.updateOne(withAll, {
+        id: TheGreatGatsby.id,
+        changes: { title: TheGreatGatsby.title },
+      }),
+    ).toBe(withAll)
+    expect(
+      adapter.upsertMany(withAll, [
+        { ...TheGreatGatsby },
+        { ...AClockworkOrange },
+        { ...AnimalFarm },
+      ]),
+    ).toBe(withAll)
+
+    const withOneChange = adapter.upsertMany(withAll, [
+      { ...TheGreatGatsby, title: 'The Great Gatsby II' },
+      { ...AnimalFarm },
+    ])
+    expect(withOneChange.entities[TheGreatGatsby.id].title).toBe(
+      'The Great Gatsby II',
+    )
+    expect(withOneChange.entities[AnimalFarm.id]).toBe(
+      withAll.entities[AnimalFarm.id],
+    )
+  })
+
+  it('should not change an entity that was read before an update', () => {
+    const withOne = adapter.addOne(state, TheGreatGatsby)
+
+    createNextState(withOne, (draft) => {
+      const before = draft.entities[TheGreatGatsby.id]
+      adapter.updateOne(draft, {
+        id: TheGreatGatsby.id,
+        changes: { title: 'The Great Gatsby II' },
+      })
+      expect(before.title).toBe(TheGreatGatsby.title)
+      expect(draft.entities[TheGreatGatsby.id].title).toBe(
+        'The Great Gatsby II',
+      )
+    })
+  })
+
+  it('should update a field whose key is a symbol', () => {
+    const rating = Symbol('rating')
+    type RatedBook = BookModel & { [rating]: number }
+    const ratedAdapter = createEntityAdapter<RatedBook>({
+      sortComparer: (a, b) => a.title.localeCompare(b.title),
+    })
+    const withOne = ratedAdapter.addOne(ratedAdapter.getInitialState(), {
+      ...TheGreatGatsby,
+      [rating]: 1,
+    })
+
+    const withUpdate = ratedAdapter.updateOne(withOne, {
+      id: TheGreatGatsby.id,
+      changes: { [rating]: 2 },
+    })
+
+    expect(withUpdate.entities[TheGreatGatsby.id][rating]).toBe(2)
+  })
+
   it('should let you update the id of entity', () => {
     const withOne = adapter.addOne(state, TheGreatGatsby)
     const changes = { id: 'A New Id' }
